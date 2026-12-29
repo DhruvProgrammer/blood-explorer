@@ -1,0 +1,23 @@
+namespace blood_explorer
+
+// All filesystem access in this package goes through this module.
+
+/// Directory entries for one folder. Fails with the filesystem's own error.
+pub fn list_entries(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.list(path)?
+}
+
+/// Message shown in the window when a folder cannot be read.
+pub fn error_text(e: std.sys.IoError) -> str {
+    "Could not open this folder: ${e}"
+}
+
+/// Human-readable kind label shown next to each entry.
+pub fn kind_label(kind: std.sys.FileKind) -> str {
+    match kind {
+        std.sys.FileKind.Dir => "Folder"
+        std.sys.FileKind.File => "File"
+        std.sys.FileKind.Symlink => "Link"
+        std.sys.FileKind.Other => "Other"
+    }
+}

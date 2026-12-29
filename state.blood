@@ -1,0 +1,34 @@
+namespace blood_explorer
+
+/// Everything the window needs to draw one folder. No window or filesystem handles inside.
+pub struct FolderState {
+    pub path: str
+    pub entries: Vec<std.sys.DirEntry>
+    pub error: str = ""
+    pub selected: Option<u64> = .None
+}
+
+/// Loads one folder into a fresh state. Failures become a message instead of crashing.
+pub fn FolderState.open(path: str) -> FolderState needs { std.sys.Fs } {
+    try {
+        FolderState { path: path.clone(), entries: list_entries(path)? }
+    } catch {
+        e => FolderState { path: path.clone(), entries: Vec.new(), error: error_text(e) },
+    }
+}
+
+/// Moves the selection to an existing row; out-of-range indexes are ignored.
+pub fn select_row(mut s: FolderState, index: u64) {
+    if index < s.entries.len() {
+        s.selected = .Some(index)
+    }
+}
+
+/// Whether row `index` is the selected one.
+pub fn is_selected(s: FolderState, index: u64) -> bool {
+    if s.selected is .Some(sel) {
+        sel == index
+    } else {
+        false
+    }
+}

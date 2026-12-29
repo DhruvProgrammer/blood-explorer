@@ -1,0 +1,55 @@
+namespace blood_explorer
+
+test "kind_label names each file kind" {
+    assert kind_label(std.sys.FileKind.Dir) == "Folder"
+    assert kind_label(std.sys.FileKind.File) == "File"
+    assert kind_label(std.sys.FileKind.Symlink) == "Link"
+    assert kind_label(std.sys.FileKind.Other) == "Other"
+}
+
+test "open lists files and folders in a folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/readme.txt", [1u8, 2u8])?
+        std.sys.Fs.create_dir("/demo/sub")?
+        let s = FolderState.open("/demo")
+        assert s.error == ""
+        assert s.entries.len() == 2
+        let saw_file = false
+        let saw_dir = false
+        for i in 0..s.entries.len() {
+            if s.entries[i].name == "readme.txt" {
+                saw_file = true
+                assert kind_label(s.entries[i].kind) == "File"
+            }
+            if s.entries[i].name == "sub" {
+                saw_dir = true
+                assert kind_label(s.entries[i].kind) == "Folder"
+            }
+        }
+        assert saw_file
+        assert saw_dir
+    }
+}
+
+test "open reports a missing folder instead of failing" {
+    provide { std.sys.MemFs } {
+        let s = FolderState.open("/missing")
+        assert s.entries.len() == 0
+        assert s.error.starts_with("Could not open this folder:")
+        assert s.error.contains("No such file or directory")
+    }
+}
+
+test "select_row highlights only an existing entry" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/a.txt", [])?
+        let s = FolderState.open("/demo")
+        select_row(mut s, 0)
+        assert is_selected(s, 0)
+        assert is_selected(s, 1) == false
+        select_row(mut s, 4)
+        assert is_selected(s, 0)
+    }
+}

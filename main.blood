@@ -1,0 +1,78 @@
+namespace blood_explorer
+
+@derive(Copy, Eq)
+pub enum Msg { Select(u64) }
+
+fn draw(s: FolderState, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let path_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let card = v.style(ui.Style {
+        radius: 12.0, corners: .Squircle, bg: .Some(t.surface)
+        border_w: 1.0, border: .Some(t.border), clip_children: true
+    })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(t.text) })
+    let kind_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let row_base = ui.Style {
+        pad: ui.Insets.xy(12.0, 7.0)
+        radius: 8.0
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.12))
+    }
+    let row_normal = v.style(row_base)
+    let row_selected = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.10)), ..row_base })
+
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.col("header", ui.Box { gap: 2.0 }) { mut v =>
+            v.row("title_row", ui.Box { align: .Center }) { mut v =>
+                v.text("title", "Blood Explorer", title)
+                v.space()
+                v.text("count", "${s.entries.len()} items", muted)
+            }
+            v.text("path", s.path, path_st)
+        }
+        if s.error.len() > 0 {
+            v.col("error", ui.Box { style: card, pad: ui.Insets.all(16.0) }) { mut v =>
+                v.text("message", s.error, name_st)
+            }
+        } else {
+            v.scroll("entries", ui.Box { h: .Fill, gap: 2.0, style: card, pad: ui.Insets.all(6.0) }) { mut v =>
+                for i in 0..s.entries.len() {
+                    let row_style = if is_selected(s, i) { row_selected } else { row_normal }
+                    v.row_ix(i, ui.Box { align: .Center, gap: 12.0, style: row_style }) { mut v =>
+                        v.on_click(Msg.Select(i))
+                        v.text_box("name", s.entries[i].name, .Fill, .Fixed(20.0), name_st)
+                        v.text_box("kind", kind_label(s.entries[i].kind), .Fixed(76.0), .Fixed(20.0), kind_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn on(mut s: FolderState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Select(index) => select_row(mut s, index)
+    }
+}
+
+/// Folder passed on the command line, or the user's home folder when none is given.
+fn start_path() -> str needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() > 0 {
+        return args[0].clone()
+    }
+    if std.sys.Env.var("USERPROFILE") is .Some(home) {
+        return home
+    }
+    "C:\\"
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+    let state = FolderState.open(start_path())
+    provide { ui.WindowHost } {
+        ui.app.run("Blood Explorer", 780.0, 460.0, state, draw, on)
+    }
+}
