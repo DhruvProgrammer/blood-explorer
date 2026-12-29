@@ -1,4 +1,4 @@
-# Blood Explorer
+# [![Blood Explorer](docs/banner.png)](https://github.com/DhruvProgrammer/blood-explorer)
 
 <p align="center">
   <b>A small Windows file explorer written in Blood.</b><br>
@@ -150,6 +150,7 @@ Current files:
 - [Testing](TESTING.md)
 - [Agent rules](AGENTS.md)
 - [Feasibility screenshot](docs/feasibility.png)
+- [Banner](docs/banner.png)
 
 ## Credits
 
