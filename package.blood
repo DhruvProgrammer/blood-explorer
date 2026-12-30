@@ -5,5 +5,10 @@ Package {
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
     ]
+    ffi: .Some { value: Ffi {
+        symbols: ["bx_*"]
+        windows: Link { c_sources: ["win_shell.c"], libs: ["shell32"] }
+    } }
 }

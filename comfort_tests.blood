@@ -1,0 +1,52 @@
+namespace blood_explorer
+
+test "v3 theme toggles between dark and light" {
+    assert !is_light(theme_from_light(false))
+    assert is_light(theme_from_light(true))
+    assert is_light(toggle_theme(theme_from_light(false)))
+    assert !is_light(toggle_theme(theme_from_light(true)))
+}
+
+test "v3 favorites add dedupe remove and toggle" {
+    let favs: Vec<Favorite> = []
+    let one = add_favorite(favs, "/home/user/Documents/")
+    assert one.len() == 1u64
+    assert one[0].label == "Documents"
+    let dup = add_favorite(one, "/home/user/Documents")
+    assert dup.len() == 1u64
+    let two = add_favorite(one, "/home/user/Pictures")
+    assert two.len() == 2u64
+    assert two[1].label == "Pictures"
+    assert is_favorite(two, "/home/user/Pictures")
+    let toggled = toggle_favorite(two, "/home/user/Pictures")
+    assert toggled.len() == 1u64
+    assert !is_favorite(toggled, "/home/user/Pictures")
+    let restored = toggle_favorite(toggled, "/home/user/Pictures")
+    assert restored.len() == 2u64
+    let removed = remove_favorite(restored, "/home/user/Documents")
+    assert removed.len() == 1u64
+    assert removed[0].label == "Pictures"
+}
+
+test "v3 favorites ignore empty paths and handle roots" {
+    let favs: Vec<Favorite> = []
+    let same = add_favorite(favs, "")
+    assert same.len() == 0u64
+    let root = add_favorite(same, "/")
+    assert root.len() == 1u64
+    assert root[0].path == "/"
+    assert is_favorite(root, "/")
+}
+
+test "v3 tab titles shorten paths and next_tab_after_close handles edges" {
+    assert tab_title("/home/user/Projects") == "Projects"
+    assert tab_title("C:\\Users\\MR.PC\\Desktop") == "Desktop"
+    assert tab_title("") == "Home"
+    assert tab_title("/") == "/"
+    assert next_tab_after_close(3u64, 2u64, 2u64) == 1u64
+    assert next_tab_after_close(3u64, 1u64, 1u64) == 1u64
+    assert next_tab_after_close(3u64, 0u64, 0u64) == 0u64
+    assert next_tab_after_close(3u64, 2u64, 0u64) == 1u64
+    assert next_tab_after_close(3u64, 0u64, 2u64) == 0u64
+    assert next_tab_after_close(1u64, 0u64, 0u64) == 0u64
+}

@@ -1,5 +1,55 @@
 namespace blood_explorer
 
+// ---------------------------------------------------------------------------
+// Test helpers
+
+fn open_test(path: str) -> FolderState needs { std.sys.Fs } {
+    let s = FolderState.open_begin(path)
+    load_meta_all(mut s)
+    s
+}
+
+fn visible_names(s: FolderState) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..s.order.len() {
+        out.push(s.entries[s.order[i]].name.clone())
+    }
+    out
+}
+
+fn assert_names(actual: Vec<str>, expected: Vec<str>) {
+    assert actual.len() == expected.len()
+    for i in 0..expected.len() {
+        if actual[i] != expected[i] {
+            let _ = dbg("name mismatch at ${i}: got ${actual[i]} expected ${expected[i]}")
+        }
+        assert actual[i] == expected[i]
+    }
+}
+
+fn entry_ix(s: FolderState, name: str) -> u64 {
+    for i in 0..s.entries.len() {
+        if s.entries[i].name == name {
+            return i
+        }
+    }
+    9999u64
+}
+
+fn mk_entry(name: str, kind: std.sys.FileKind, size: u64, modified_ns: i64) -> Entry {
+    Entry {
+        name: name.clone()
+        name_lower: std.text.lower(name)
+        kind
+        size
+        modified_ns
+        meta: true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Existing behaviour
+
 test "kind_label names each file kind" {
     assert kind_label(std.sys.FileKind.Dir) == "Folder"
     assert kind_label(std.sys.FileKind.File) == "File"
@@ -12,7 +62,7 @@ test "open lists files and folders in a folder" {
         std.sys.Fs.create_dir("/demo")?
         std.sys.Fs.write("/demo/readme.txt", [1u8, 2u8])?
         std.sys.Fs.create_dir("/demo/sub")?
-        let s = FolderState.open("/demo")
+        let s = open_test("/demo")
         assert s.error == ""
         assert s.entries.len() == 2
         let saw_file = false
@@ -29,13 +79,15 @@ test "open lists files and folders in a folder" {
         }
         assert saw_file
         assert saw_dir
+        assert_names(visible_names(s), ["sub", "readme.txt"])
     }
 }
 
 test "open reports a missing folder instead of failing" {
     provide { std.sys.MemFs } {
-        let s = FolderState.open("/missing")
+        let s = open_test("/missing")
         assert s.entries.len() == 0
+        assert s.order.len() == 0
         assert s.error.starts_with("Could not open this folder:")
         assert s.error.contains("No such file or directory")
     }
@@ -45,11 +97,558 @@ test "select_row highlights only an existing entry" {
     provide { std.sys.MemFs } {
         std.sys.Fs.create_dir("/demo")?
         std.sys.Fs.write("/demo/a.txt", [])?
-        let s = FolderState.open("/demo")
+        let s = open_test("/demo")
         select_row(mut s, 0)
         assert is_selected(s, 0)
         assert is_selected(s, 1) == false
         select_row(mut s, 4)
         assert is_selected(s, 0)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Path helpers
+
+test "path helpers normalize, join, parent, and compare paths" {
+    assert normalize_path("") == ""
+    assert normalize_path("   ") == ""
+    assert normalize_path("C:/Users/") == "C:\\Users"
+    assert normalize_path("C:") == "C:\\"
+    assert normalize_path("  C:\\Temp\\  ") == "C:\\Temp"
+    assert normalize_path("/demo/") == "/demo"
+    assert join_path("C:\\Users", "x.txt") == "C:\\Users\\x.txt"
+    assert join_path("/demo", "a.txt") == "/demo/a.txt"
+    assert join_path("C:\\Users", "x.txt") == "C:\\Users\\x.txt"
+    assert parent_path("C:\\Users\\x") == "C:\\Users"
+    assert parent_path("C:\\Users") == "C:\\"
+    assert parent_path("C:\\") == ""
+    assert parent_path("/demo/sub") == "/demo"
+    assert parent_path("/demo") == "/"
+    assert parent_path("/") == ""
+    assert same_path("c:\\users\\me", "C:/Users/me")
+    assert same_path("/Demo", "/demo") == false
+    assert is_under_path("C:\\Users\\me\\file.txt", "c:/users/me")
+    assert is_under_path("C:\\Users\\me", "C:\\Users\\me") == false
+    assert is_under_path("/demo/sub", "/demo")
+    assert is_under_path("/demo2/file", "/demo") == false
+}
+
+// ---------------------------------------------------------------------------
+// Sorting, filtering, hidden files, selection
+
+test "sorting by name keeps folders first and supports descending" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.create_dir("/demo/Zeta")?
+        std.sys.Fs.create_dir("/demo/alpha")?
+        std.sys.Fs.write("/demo/b.txt", [])?
+        std.sys.Fs.write("/demo/A.txt", [])?
+        let s = open_test("/demo")
+        assert s.sort_col is .Name
+        assert s.sort_dir is .Asc
+        assert_names(visible_names(s), ["alpha", "Zeta", "A.txt", "b.txt"])
+        set_sort(mut s, SortColumn.Name)
+        assert s.sort_dir is .Desc
+        assert_names(visible_names(s), ["Zeta", "alpha", "b.txt", "A.txt"])
+        set_sort(mut s, SortColumn.Name)
+        assert s.sort_dir is .Asc
+        assert_names(visible_names(s), ["alpha", "Zeta", "A.txt", "b.txt"])
+        set_sort(mut s, SortColumn.Size)
+        assert s.sort_col is .Size
+        assert s.sort_dir is .Asc
+    }
+}
+
+test "size sort orders files by bytes with folders first" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.create_dir("/demo/sub")?
+        std.sys.Fs.write("/demo/small.bin", [1u8])?
+        std.sys.Fs.write("/demo/large.bin", [1u8, 2u8, 3u8, 4u8, 5u8])?
+        std.sys.Fs.write("/demo/mid.bin", [1u8, 2u8, 3u8])?
+        std.sys.Fs.write("/demo/b2.bin", [1u8, 2u8])?
+        std.sys.Fs.write("/demo/a2.bin", [1u8, 2u8])?
+        let s = open_test("/demo")
+        set_sort(mut s, SortColumn.Size)
+        assert s.sort_dir is .Asc
+        assert_names(visible_names(s), ["sub", "small.bin", "a2.bin", "b2.bin", "mid.bin", "large.bin"])
+        set_sort(mut s, SortColumn.Size)
+        assert s.sort_dir is .Desc
+        assert_names(visible_names(s), ["sub", "large.bin", "mid.bin", "a2.bin", "b2.bin", "small.bin"])
+        set_sort(mut s, SortColumn.Modified)
+        assert s.sort_col is .Modified
+        assert s.sort_dir is .Asc
+        assert_names(visible_names(s), ["sub", "a2.bin", "b2.bin", "large.bin", "mid.bin", "small.bin"])
+    }
+}
+
+test "kind and modified ordering use tie-breaks and keep folders first" {
+    let entries: Vec<Entry> = [
+        mk_entry("z", .File, 0u64, 10i64),
+        mk_entry("d", .Dir, 999u64, 99i64),
+        mk_entry("l", .Symlink, 5u64, 30i64),
+        mk_entry("o", .Other, 7u64, 20i64),
+        mk_entry("a", .File, 1u64, 10i64),
+    ]
+    // 0 z File, 1 d Dir, 2 l Symlink, 3 o Other, 4 a File
+    assert compare_entries(entries, 1u64, 4u64, .Kind, .Asc) is .Less
+    assert compare_entries(entries, 4u64, 0u64, .Kind, .Asc) is .Less
+    assert compare_entries(entries, 2u64, 3u64, .Kind, .Asc) is .Less
+    assert compare_entries(entries, 0u64, 4u64, .Kind, .Asc) is .Greater
+    // Descending still groups folders first; rank reverses only among equal groups.
+    assert compare_entries(entries, 1u64, 3u64, .Kind, .Desc) is .Less
+    assert compare_entries(entries, 3u64, 2u64, .Kind, .Desc) is .Less
+    assert compare_entries(entries, 2u64, 4u64, .Kind, .Desc) is .Less
+    assert compare_entries(entries, 4u64, 0u64, .Kind, .Desc) is .Less
+    // Modified ascending and descending with folder first.
+    assert compare_entries(entries, 1u64, 4u64, .Modified, .Asc) is .Less
+    assert compare_entries(entries, 0u64, 2u64, .Modified, .Asc) is .Less
+    assert compare_entries(entries, 4u64, 0u64, .Modified, .Asc) is .Less
+    assert compare_entries(entries, 2u64, 3u64, .Modified, .Desc) is .Less
+    assert compare_entries(entries, 3u64, 0u64, .Modified, .Desc) is .Less
+    assert compare_entries(entries, 4u64, 0u64, .Modified, .Desc) is .Less
+    // Size ignores folder sizes; folders still group first.
+    assert compare_entries(entries, 1u64, 4u64, .Size, .Desc) is .Less
+    assert compare_entries(entries, 0u64, 4u64, .Size, .Asc) is .Less
+    // Name descending reverses folded compare but keeps raw-name tie ascending.
+    let tied: Vec<Entry> = [
+        mk_entry("a.txt", .File, 0u64, 0i64),
+        mk_entry("A.txt", .File, 0u64, 0i64),
+        mk_entry("z.txt", .File, 0u64, 0i64),
+    ]
+    assert compare_entries(tied, 1u64, 0u64, .Name, .Asc) is .Less
+    assert compare_entries(tied, 1u64, 0u64, .Name, .Desc) is .Less
+    assert compare_entries(tied, 2u64, 0u64, .Name, .Desc) is .Less
+    assert compare_entries(tied, 0u64, 2u64, .Name, .Asc) is .Less
+}
+
+test "filter is case-insensitive, follows selection, and clearing restores rows" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/Report.txt", [])?
+        std.sys.Fs.write("/demo/notes.md", [])?
+        std.sys.Fs.write("/demo/recipe.txt", [])?
+        std.sys.Fs.write("/demo/Отчёт.txt", [])?
+        let s = open_test("/demo")
+        assert_names(visible_names(s), ["notes.md", "recipe.txt", "Report.txt", "Отчёт.txt"])
+        select_row(mut s, 2)
+        assert is_selected(s, 2)
+        assert selected_row(s) == .Some(2u64)
+        set_filter(mut s, "REPORT")
+        assert_names(visible_names(s), ["Report.txt"])
+        assert is_selected(s, 0)
+        assert selected_row(s) == .Some(0u64)
+        set_filter(mut s, "re")
+        assert_names(visible_names(s), ["recipe.txt", "Report.txt"])
+        assert selected_row(s) == .Some(1u64)
+        set_filter(mut s, "note")
+        assert_names(visible_names(s), ["notes.md"])
+        assert s.selected is .None
+        assert selected_row(s) is .None
+        set_filter(mut s, "")
+        assert_names(visible_names(s), ["notes.md", "recipe.txt", "Report.txt", "Отчёт.txt"])
+        set_filter(mut s, "ОТЧЁТ")
+        assert_names(visible_names(s), ["Отчёт.txt"])
+        set_filter(mut s, "")
+        assert s.order.len() == 4u64
+    }
+}
+
+test "selection follows the selected entry across sort and filter" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/a.txt", [1u8])?
+        std.sys.Fs.write("/demo/b.txt", [1u8, 2u8])?
+        std.sys.Fs.write("/demo/c.txt", [1u8, 2u8, 3u8])?
+        let s = open_test("/demo")
+        select_row(mut s, 1)
+        set_sort(mut s, SortColumn.Size)
+        assert_names(visible_names(s), ["a.txt", "b.txt", "c.txt"])
+        assert is_selected(s, 1)
+        set_sort(mut s, SortColumn.Size)
+        assert_names(visible_names(s), ["c.txt", "b.txt", "a.txt"])
+        assert is_selected(s, 1)
+        assert selected_row(s) == .Some(1u64)
+        set_filter(mut s, "c")
+        assert s.selected is .None
+    }
+}
+
+test "hidden entries stay out of view until toggled" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/.secret", [])?
+        std.sys.Fs.write("/demo/visible.txt", [])?
+        std.sys.Fs.create_dir("/demo/.git")?
+        let s = open_test("/demo")
+        assert_names(visible_names(s), ["visible.txt"])
+        toggle_hidden(mut s)
+        assert s.show_hidden
+        assert_names(visible_names(s), [".git", ".secret", "visible.txt"])
+        select_row(mut s, 0)
+        assert selected_row(s) == .Some(0u64)
+        toggle_hidden(mut s)
+        assert_names(visible_names(s), ["visible.txt"])
+        assert s.selected is .None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// History, navigation, metadata
+
+test "navigation history follows back, forward, up, and truncates on new branch" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/a/b/c")?
+        std.sys.Fs.make_dir_all("/a/other")?
+        std.sys.Fs.write("/a/b/c/one.txt", [])?
+        let s = open_test("/a/b/c")
+        assert s.path == "/a/b/c"
+        assert s.history.len() == 1u64
+        assert !can_go_back(s)
+        assert !can_go_forward(s)
+        assert go_back(mut s) == false
+        assert go_forward(mut s) == false
+        assert go_up(mut s)
+        assert s.path == "/a/b"
+        assert go_up(mut s)
+        assert s.path == "/a"
+        assert_names(visible_names(s), ["b", "other"])
+        assert go_back(mut s)
+        assert s.path == "/a/b"
+        assert can_go_forward(s)
+        assert go_back(mut s)
+        assert s.path == "/a/b/c"
+        assert go_forward(mut s)
+        assert s.path == "/a/b"
+        navigate(mut s, "/a/other")
+        assert s.path == "/a/other"
+        assert s.history.len() == 3u64
+        assert s.history[0u64] == "/a/b/c"
+        assert s.history[1u64] == "/a/b"
+        assert s.history[2u64] == "/a/other"
+        assert s.history_pos == 2u64
+        assert !can_go_forward(s)
+        assert go_forward(mut s) == false
+        assert go_back(mut s)
+        assert s.path == "/a/b"
+    }
+}
+
+test "opening the same path refreshes without adding history; missing path is recorded" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/a.txt", [])?
+        let s = open_test("/demo")
+        std.sys.Fs.write("/demo/b.txt", [])?
+        navigate(mut s, "/demo/")
+        assert s.path == "/demo"
+        assert s.history.len() == 1u64
+        assert_names(visible_names(s), ["a.txt", "b.txt"])
+        navigate(mut s, "/missing")
+        assert s.error.starts_with("Could not open this folder:")
+        assert s.history.len() == 2u64
+        assert s.order.len() == 0u64
+        assert go_back(mut s)
+        assert s.path == "/demo"
+        assert s.error == ""
+        assert_names(visible_names(s), ["a.txt", "b.txt"])
+        std.sys.Fs.write("/demo/c.txt", [])?
+        refresh(mut s)
+        assert_names(visible_names(s), ["a.txt", "b.txt", "c.txt"])
+        navigate(mut s, "   ")
+        assert s.path == "/demo"
+        let root = open_test("/")
+        assert root.path == "/"
+        assert root.history.len() == 1u64
+        assert !go_up(mut root)
+    }
+}
+
+test "metadata loads in chunks and formatting reflects progress" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/demo")?
+        std.sys.Fs.write("/demo/a.txt", [1u8, 2u8, 3u8])?
+        std.sys.Fs.write("/demo/b.txt", [1u8])?
+        std.sys.Fs.create_dir("/demo/sub")?
+        let s = FolderState.open_begin("/demo")
+        assert s.loading_meta
+        assert s.entries.len() == 3u64
+        assert s.order.len() == 3u64
+        let aix = entry_ix(s, "a.txt")
+        assert aix < s.entries.len()
+        assert !s.entries[aix].meta
+        assert format_entry_size(s.entries[aix]) == "…"
+        load_meta_chunk(mut s, 1u64)
+        assert s.loading_meta
+        assert s.meta_ix == 1u64
+        let loaded = 0u64
+        for i in 0..s.entries.len() {
+            if s.entries[i].meta {
+                loaded += 1u64
+            }
+        }
+        assert loaded == 1u64
+        load_meta_all(mut s)
+        assert !s.loading_meta
+        assert s.meta_ix == 3u64
+        assert s.entries[aix].meta
+        assert s.entries[aix].size == 3u64
+        assert format_entry_size(s.entries[aix]) == "3 B"
+        assert format_entry_modified(s.entries[aix]) == "—"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+
+test "format_bytes uses binary units and rounds one decimal" {
+    assert format_bytes(0u64) == "0 B"
+    assert format_bytes(999u64) == "999 B"
+    assert format_bytes(1023u64) == "1023 B"
+    assert format_bytes(1024u64) == "1 KB"
+    assert format_bytes(1536u64) == "1.5 KB"
+    assert format_bytes(2048u64) == "2 KB"
+    assert format_bytes(1048575u64) == "1 MB"
+    assert format_bytes(1048576u64) == "1 MB"
+    assert format_bytes(1572864u64) == "1.5 MB"
+    assert format_bytes(1073741824u64) == "1 GB"
+    assert format_bytes(1099511627776u64) == "1 TB"
+    assert format_bytes(1125899906842624u64) == "1 PB"
+    assert format_bytes(1610612736u64) == "1.5 GB"
+}
+
+test "entry size and modified formatting cover folders, pending metadata, and timestamps" {
+    let dir = Entry { name: "d", name_lower: "d", kind: .Dir, size: 4096u64, meta: true }
+    assert format_entry_size(dir) == ""
+    assert format_entry_modified(dir) == "—"
+    let pending = Entry { name: "p.bin", name_lower: "p.bin", kind: .File, meta: false }
+    assert format_entry_size(pending) == "…"
+    assert format_entry_modified(pending) == "…"
+    let loaded = Entry {
+        name: "f.bin"
+        name_lower: "f.bin"
+        kind: .File
+        size: 1536u64
+        meta: true
+        modified_ns: 1_700_000_000_000_000_000i64
+    }
+    assert format_entry_size(loaded) == "1.5 KB"
+    assert format_entry_modified(loaded) == "2023-11-14 22:13"
+}
+
+// ---------------------------------------------------------------------------
+// Folder tests: empty, nested, non-English names, long paths, no permission, 10,000 files
+
+test "folder tests: empty folder opens cleanly" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/empty")?
+        let s = open_test("/empty")
+        assert s.error == ""
+        assert s.entries.len() == 0u64
+        assert s.order.len() == 0u64
+        assert !s.loading_meta
+    }
+}
+
+test "folder tests: nested folders navigate down and up" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/outer/inner/deep")?
+        std.sys.Fs.write("/outer/inner/deep/leaf.txt", [7u8])?
+        std.sys.Fs.write("/outer/top.txt", [])?
+        let s = open_test("/outer")
+        assert_names(visible_names(s), ["inner", "top.txt"])
+        navigate(mut s, join_path(s.path, "inner"))
+        assert s.path == "/outer/inner"
+        assert_names(visible_names(s), ["deep"])
+        navigate(mut s, join_path(s.path, "deep"))
+        assert s.path == "/outer/inner/deep"
+        assert_names(visible_names(s), ["leaf.txt"])
+        assert go_up(mut s)
+        assert s.path == "/outer/inner"
+        assert go_up(mut s)
+        assert s.path == "/outer"
+    }
+}
+
+test "folder tests: non-English names list, sort, filter, and navigate" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/демо")?
+        std.sys.Fs.write("/демо/Привет.txt", [])?
+        std.sys.Fs.write("/демо/日本語.txt", [])?
+        std.sys.Fs.write("/демо/café.txt", [])?
+        let s = open_test("/демо")
+        assert s.error == ""
+        assert s.order.len() == 3u64
+        let saw_greeting = false
+        for i in 0..s.entries.len() {
+            assert s.entries[i].name_lower == std.text.lower(s.entries[i].name)
+            if s.entries[i].name == "Привет.txt" {
+                saw_greeting = true
+            }
+        }
+        assert saw_greeting
+        set_sort(mut s, SortColumn.Name)
+        assert s.order.len() == 3u64
+        set_sort(mut s, SortColumn.Name)
+        assert s.order.len() == 3u64
+        set_filter(mut s, "привет")
+        assert_names(visible_names(s), ["Привет.txt"])
+        set_filter(mut s, "CAFÉ")
+        assert_names(visible_names(s), ["café.txt"])
+        set_filter(mut s, "日本語")
+        assert_names(visible_names(s), ["日本語.txt"])
+        set_filter(mut s, "")
+        navigate(mut s, "/демо")
+        assert s.path == "/демо"
+        assert go_up(mut s)
+        assert s.path == "/"
+    }
+}
+
+test "folder tests: long paths open and list" {
+    provide { std.sys.MemFs } {
+        let p = "/long"
+        for i in 0..14 {
+            let seg = "/segment_${i}_with_a_lengthy_name"
+            p.push(seg)
+        }
+        std.sys.Fs.make_dir_all(p)?
+        std.sys.Fs.write(join_path(p, "deep_file.txt"), [9u8])?
+        let s = open_test(p)
+        assert s.error == ""
+        assert s.path == p
+        assert_names(visible_names(s), ["deep_file.txt"])
+        let parent = parent_path(p)
+        assert go_up(mut s)
+        assert s.path == parent
+    }
+}
+
+test "folder tests: permission error is explained clearly" {
+    let e = std.sys.IoError { kind: .Denied, path: "C:\\System Volume Information" }
+    let text = error_text(e)
+    assert text.starts_with("Could not open this folder:")
+    assert text.contains("Permission denied")
+}
+
+test "folder tests: 10,000 files load in order" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/big")?
+        for i in 0..10000u64 {
+            std.sys.Fs.write("/big/f${i}.txt", [])?
+        }
+        let s = FolderState.open_begin("/big")
+        assert s.error == ""
+        assert s.entries.len() == 10000u64
+        assert s.order.len() == 10000u64
+        assert s.loading_meta
+        load_meta_chunk(mut s, 250u64)
+        assert s.meta_ix == 250u64
+        assert s.loading_meta
+        load_meta_all(mut s)
+        assert !s.loading_meta
+        assert s.meta_ix == 10000u64
+        let first = s.entries[s.order[0u64]].name
+        let last = s.entries[s.order[9999u64]].name
+        assert first == "f0.txt"
+        assert last == "f9999.txt"
+        set_filter(mut s, "f999")
+        assert s.order.len() == 11u64
+        assert s.entries[s.order[0u64]].name == "f999.txt"
+        select_row(mut s, 0)
+        assert selected_row(s) == .Some(0u64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// V2 file operations tests (MemFs)
+
+test "v2 new folder and rename update MemFs and folder state" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/work")?
+        std.sys.Fs.write("/work/notes.txt", [1u8, 2u8])?
+        let v2 = ExplorerV2State { folder: open_test("/work") }
+        open_new_folder_prompt(mut v2, "")
+        assert !submit_new_folder(mut v2)
+        open_new_folder_prompt(mut v2, "notes.txt")
+        assert !submit_new_folder(mut v2)
+        open_new_folder_prompt(mut v2, "docs")
+        assert submit_new_folder(mut v2)
+        assert path_exists("/work/docs")
+        assert_names(visible_names(v2.folder), ["docs", "notes.txt"])
+
+        open_rename_prompt(mut v2, "/work/notes.txt")
+        v2.prompt.value = "readme.md"
+        assert submit_rename(mut v2)
+        assert !path_exists("/work/notes.txt")
+        assert path_exists("/work/readme.md")
+        assert_names(visible_names(v2.folder), ["docs", "readme.md"])
+    }
+}
+
+test "v2 copy and move with conflict confirmation and folder-into-itself guard" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src/sub")?
+        std.sys.Fs.write("/src/a.txt", [10u8])?
+        std.sys.Fs.write("/src/sub/b.txt", [20u8])?
+        std.sys.Fs.make_dir_all("/dst")?
+        std.sys.Fs.write("/dst/a.txt", [99u8])?
+
+        let v2 = ExplorerV2State { folder: open_test("/dst") }
+        clipboard_copy(mut v2, ["/src/a.txt", "/src/sub"])
+        assert !begin_paste(mut v2)
+        assert v2.confirm.kind is .Overwrite
+        cancel_confirm(mut v2)
+        assert v2.confirm.kind is .None
+        assert std.sys.Fs.read("/dst/a.txt")? == [99u8]
+
+        assert !begin_paste(mut v2)
+        assert confirm_overwrite(mut v2)
+        assert std.sys.Fs.read("/dst/a.txt")? == [10u8]
+        assert std.sys.Fs.read("/dst/sub/b.txt")? == [20u8]
+        assert path_exists("/src/a.txt")
+
+        let v2_self = ExplorerV2State { folder: open_test("/src/sub") }
+        clipboard_cut(mut v2_self, ["/src"])
+        assert !begin_paste(mut v2_self)
+        assert v2_self.status.contains("into itself")
+
+        let v2_move = ExplorerV2State { folder: open_test("/dst") }
+        clipboard_cut(mut v2_move, ["/src/a.txt"])
+        assert !begin_paste(mut v2_move)
+        assert confirm_overwrite(mut v2_move)
+        assert !path_exists("/src/a.txt")
+        assert v2_move.clipboard.paths.len() == 0u64
+    }
+}
+
+test "v2 failed copy leaves no partial destination and keeps clipboard" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src/sub")?
+        std.sys.Fs.write("/src/a.txt", [1u8, 2u8])?
+        std.sys.Fs.write("/src/sub/b.txt", [3u8])?
+        // A broken link makes the tree copy fail after some files were already written.
+        std.sys.Fs.symlink("/missing/target", "/src/sub/zz-broken")?
+        std.sys.Fs.make_dir_all("/dst")?
+
+        let v2 = ExplorerV2State { folder: open_test("/dst") }
+        clipboard_copy(mut v2, ["/src/sub"])
+        assert !begin_paste(mut v2)
+        assert v2.status.contains("Paste failed")
+        assert v2.confirm.kind is .None
+        assert !path_exists("/dst/sub")
+        assert v2.folder.entries.len() == 0u64
+        assert v2.clipboard.paths.len() == 1u64
+        assert path_exists("/src/sub/b.txt")
+    }
+}
+
+test "v2 request_recycle requires confirmation and sets targets" {
+    let v2 = ExplorerV2State {}
+    assert !request_recycle(mut v2, [])
+    assert request_recycle(mut v2, ["/tmp/a.txt", "/tmp/b"])
+    assert v2.confirm.kind is .Recycle
+    assert v2.confirm.targets.len() == 2u64
+    cancel_confirm(mut v2)
+    assert v2.confirm.kind is .None
 }

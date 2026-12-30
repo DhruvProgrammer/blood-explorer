@@ -1,0 +1,116 @@
+namespace blood_explorer
+
+// Pure Version 3 comfort helpers: tabs, favorites, and theme mode.
+// No window or filesystem handles inside, so everything here is unit tested.
+
+@derive(Copy, Eq, Show)
+pub enum ThemeMode { Dark, Light }
+
+pub struct Favorite {
+    pub label: str
+    pub path: str
+}
+
+priv fn theme_from_light(light: bool) -> ThemeMode {
+    if light { ThemeMode.Light } else { ThemeMode.Dark }
+}
+
+pub fn is_light(mode: ThemeMode) -> bool {
+    mode is ThemeMode.Light
+}
+
+pub fn toggle_theme(mode: ThemeMode) -> ThemeMode {
+    if mode is ThemeMode.Light { ThemeMode.Dark } else { ThemeMode.Light }
+}
+
+/// Title shown on a tab: the last path component, or the root itself.
+pub fn tab_title(path: str) -> str {
+    let n = normalize_path(path)
+    if n.len() == 0u64 {
+        return "Home"
+    }
+    let base = entry_base_name(n)
+    if base.len() == 0u64 { n } else { base }
+}
+
+fn clone_favorites(favs: Vec<Favorite>) -> Vec<Favorite> {
+    let out: Vec<Favorite> = []
+    for i in 0..favs.len() {
+        out.push(Favorite {
+            label: favs[i].label.clone()
+            path: favs[i].path.clone()
+        })
+    }
+    out
+}
+
+/// Whether `path` is already pinned in `favs`.
+pub fn is_favorite(favs: Vec<Favorite>, path: str) -> bool {
+    for i in 0..favs.len() {
+        if same_path(favs[i].path, path) {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns a new list with `path` pinned once at the end. Existing entries keep their order.
+pub fn add_favorite(favs: Vec<Favorite>, path: str) -> Vec<Favorite> {
+    let out = clone_favorites(favs)
+    let n = normalize_path(path)
+    if n.len() == 0u64 || is_favorite(out, n) {
+        return out
+    }
+    out.push(Favorite { label: favorite_label(n), path: n })
+    out
+}
+
+/// Returns a new list with `path` unpinned.
+pub fn remove_favorite(favs: Vec<Favorite>, path: str) -> Vec<Favorite> {
+    let out: Vec<Favorite> = []
+    for i in 0..favs.len() {
+        if same_path(favs[i].path, path) {
+            continue
+        }
+        out.push(Favorite {
+            label: favs[i].label.clone()
+            path: favs[i].path.clone()
+        })
+    }
+    out
+}
+
+/// Returns a new list with `path` pinned if missing, or unpinned if present.
+pub fn toggle_favorite(favs: Vec<Favorite>, path: str) -> Vec<Favorite> {
+    if is_favorite(favs, path) {
+        return remove_favorite(favs, path)
+    }
+    add_favorite(favs, path)
+}
+
+/// Label for a pinned folder: its last path component, or the normalized path for roots.
+pub fn favorite_label(path: str) -> str {
+    let n = normalize_path(path)
+    if n.len() == 0u64 {
+        return ""
+    }
+    let base = entry_base_name(n)
+    if base.len() == 0u64 { n } else { base }
+}
+
+/// Active tab index after closing tab `closed` out of `count` tabs.
+pub fn next_tab_after_close(count: u64, active: u64, closed: u64) -> u64 {
+    if count <= 1u64 {
+        return 0u64
+    }
+    if closed < active {
+        return active - 1u64
+    }
+    if closed == active {
+        if active + 1u64 >= count {
+            return count - 2u64
+        }
+        return active
+    }
+    active
+}

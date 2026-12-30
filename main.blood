@@ -1,60 +1,1213 @@
 namespace blood_explorer
 
 @derive(Copy, Eq)
-pub enum Msg { Select(u64) }
+enum Win { Main }
 
-fn draw(s: FolderState, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let path_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let card = v.style(ui.Style {
-        radius: 12.0, corners: .Squircle, bg: .Some(t.surface)
-        border_w: 1.0, border: .Some(t.border), clip_children: true
-    })
-    let name_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(t.text) })
-    let kind_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let row_base = ui.Style {
-        pad: ui.Insets.xy(12.0, 7.0)
-        radius: 8.0
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
-        pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.12))
-    }
-    let row_normal = v.style(row_base)
-    let row_selected = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.10)), ..row_base })
+struct QuickLink {
+    label: str
+    path: str
+    symbol: str
+}
 
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.col("header", ui.Box { gap: 2.0 }) { mut v =>
-            v.row("title_row", ui.Box { align: .Center }) { mut v =>
-                v.text("title", "Blood Explorer", title)
-                v.space()
-                v.text("count", "${s.entries.len()} items", muted)
-            }
-            v.text("path", s.path, path_st)
+struct TabState {
+    folder: FolderState = FolderState {}
+    path_text: str = ""
+    scroll_row: u64 = 0u64
+    scroll_rem: f32 = 0.0
+    notice: str = ""
+    notice_error: bool = false
+}
+
+struct AppState {
+    tabs: Vec<TabState> = []
+    active_tab: u64 = 0u64
+    theme: ThemeMode = ThemeMode.Dark
+    favorites: Vec<Favorite> = []
+    folder: FolderState = FolderState {}
+    path_text: str = ""
+    scroll_row: u64 = 0u64
+    scroll_rem: f32 = 0.0
+    quick: Vec<QuickLink> = []
+    drives: Vec<DriveInfo> = []
+    notice: str = ""
+    notice_error: bool = false
+    clipboard: ClipboardState = ClipboardState {}
+    prompt: PromptState = PromptState {}
+    confirm: ConfirmState = ConfirmState {}
+}
+
+enum Msg {
+    Select(u64)
+    Activate(u64)
+    NavBack
+    NavForward
+    NavUp
+    Refresh
+    PathEdit(str)
+    PathSubmit
+    PathReset
+    SetSort(SortColumn)
+    FilterEdit(str)
+    ClearFilter
+    ToggleHidden
+    OpenQuick(u64)
+    OpenDrive(u64)
+    Wheel { dy: f32, view_h: f32 }
+    MetaTick
+    DismissNotice
+    NewFolderPrompt
+    RenamePrompt
+    PromptEdit(str)
+    PromptSubmit
+    PromptCancel
+    PromptFocus
+    CopySelected
+    CutSelected
+    PasteClipboard
+    ConfirmOverwrite
+    RequestRecycleSelected
+    ConfirmRecycle
+    ConfirmCancel
+    TabNew
+    TabClose(u64)
+    TabCloseActive
+    TabSelect(u64)
+    TabNext
+    TabPrev
+    ToggleFavorite
+    RemoveFavorite(u64)
+    OpenFavorite(u64)
+    ToggleTheme
+}
+
+const ROW_H: f32 = 30.0
+
+// ---------------------------------------------------------------------------
+// Theme palettes
+
+fn palette(light: bool) -> ui.Theme {
+    if light {
+        ui.Theme {
+            bg: ui.Color.from_rgb(0xf3f3f3u32, 1.0)
+            surface: ui.Color.from_rgb(0xfbfbfbu32, 1.0)
+            border: ui.Color.from_rgb(0xd6d6d6u32, 1.0)
+            text: ui.Color.from_rgb(0x1a1a1au32, 1.0)
+            muted: ui.Color.from_rgb(0x5a5a5au32, 1.0)
+            subtle: ui.Color.from_rgb(0x7a7a7au32, 1.0)
+            accent: ui.Color.from_rgb(0x0067c0u32, 1.0)
         }
-        if s.error.len() > 0 {
-            v.col("error", ui.Box { style: card, pad: ui.Insets.all(16.0) }) { mut v =>
-                v.text("message", s.error, name_st)
-            }
-        } else {
-            v.scroll("entries", ui.Box { h: .Fill, gap: 2.0, style: card, pad: ui.Insets.all(6.0) }) { mut v =>
-                for i in 0..s.entries.len() {
-                    let row_style = if is_selected(s, i) { row_selected } else { row_normal }
-                    v.row_ix(i, ui.Box { align: .Center, gap: 12.0, style: row_style }) { mut v =>
-                        v.on_click(Msg.Select(i))
-                        v.text_box("name", s.entries[i].name, .Fill, .Fixed(20.0), name_st)
-                        v.text_box("kind", kind_label(s.entries[i].kind), .Fixed(76.0), .Fixed(20.0), kind_st)
-                    }
-                }
-            }
+    } else {
+        ui.Theme {
+            bg: ui.Color.from_rgb(0x202020u32, 1.0)
+            surface: ui.Color.from_rgb(0x272727u32, 1.0)
+            border: ui.Color.from_rgb(0x3a3a3au32, 1.0)
+            text: ui.Color.from_rgb(0xfffffffdu32, 1.0)
+            muted: ui.Color.from_rgb(0xb4b4b4u32, 1.0)
+            subtle: ui.Color.from_rgb(0x8a8a8au32, 1.0)
+            accent: ui.Color.from_rgb(0x4cc2ffu32, 1.0)
         }
     }
 }
 
-fn on(mut s: FolderState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+// ---------------------------------------------------------------------------
+// App state helpers (testable without a window)
+
+fn home_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("USERPROFILE") is .Some(home) {
+        return home
+    }
+    "C:\\"
+}
+
+fn build_quick() -> Vec<QuickLink> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<QuickLink> = []
+    if std.sys.Env.var("USERPROFILE") is .Some(home) {
+        if home.len() > 0u64 && path_exists(home) {
+            out.push(QuickLink { label: "Home", path: home.clone(), symbol: "house" })
+            let desktop = join_path(home, "Desktop")
+            if path_exists(desktop) {
+                out.push(QuickLink { label: "Desktop", path: desktop, symbol: "folder" })
+            }
+            let docs = join_path(home, "Documents")
+            if path_exists(docs) {
+                out.push(QuickLink { label: "Documents", path: docs, symbol: "doc.text" })
+            }
+            let downloads = join_path(home, "Downloads")
+            if path_exists(downloads) {
+                out.push(QuickLink { label: "Downloads", path: downloads, symbol: "tray" })
+            }
+        }
+    }
+    out
+}
+
+fn AppState.start(path: str) -> AppState needs { std.sys.Fs, std.sys.Env, WinShellSys } {
+    let folder = FolderState.open_begin(path)
+    let path_text = folder.path.clone()
+    let tabs: Vec<TabState> = []
+    tabs.push(TabState { folder: folder.clone(), path_text: path_text.clone() })
+    AppState {
+        tabs
+        active_tab: 0u64
+        folder: move folder
+        path_text
+        quick: build_quick()
+        drives: list_drives()
+    }
+}
+
+fn save_active_tab(mut s: AppState) {
+    if s.active_tab < s.tabs.len() {
+        s.tabs[s.active_tab].folder = s.folder.clone()
+        s.tabs[s.active_tab].path_text = s.path_text.clone()
+        s.tabs[s.active_tab].scroll_row = s.scroll_row
+        s.tabs[s.active_tab].scroll_rem = s.scroll_rem
+        s.tabs[s.active_tab].notice = s.notice.clone()
+        s.tabs[s.active_tab].notice_error = s.notice_error
+    }
+}
+
+fn load_active_tab(mut s: AppState) {
+    if s.active_tab < s.tabs.len() {
+        s.folder = s.tabs[s.active_tab].folder.clone()
+        s.path_text = s.tabs[s.active_tab].path_text.clone()
+        s.scroll_row = s.tabs[s.active_tab].scroll_row
+        s.scroll_rem = s.tabs[s.active_tab].scroll_rem
+        s.notice = s.tabs[s.active_tab].notice.clone()
+        s.notice_error = s.tabs[s.active_tab].notice_error
+    }
+}
+
+fn open_new_tab(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
+    save_active_tab(mut s)
+    let target = if s.folder.path.len() > 0u64 { s.folder.path.clone() } else { home_path() }
+    let folder = FolderState.open_begin(target)
+    let path_text = folder.path.clone()
+    s.tabs.push(TabState { folder, path_text })
+    s.active_tab = s.tabs.len() - 1u64
+    load_active_tab(mut s)
+}
+
+fn switch_tab(mut s: AppState, ix: u64) {
+    if ix < s.tabs.len() && ix != s.active_tab {
+        save_active_tab(mut s)
+        s.active_tab = ix
+        load_active_tab(mut s)
+    }
+}
+
+fn close_tab(mut s: AppState, ix: u64) {
+    if ix >= s.tabs.len() || s.tabs.len() <= 1u64 {
+        return
+    }
+    save_active_tab(mut s)
+    let next_active = next_tab_after_close(s.tabs.len(), s.active_tab, ix)
+    let remaining: Vec<TabState> = []
+    for i in 0..s.tabs.len() {
+        if i != ix {
+            remaining.push(s.tabs[i].clone())
+        }
+    }
+    s.tabs = remaining
+    s.active_tab = next_active
+    load_active_tab(mut s)
+}
+
+fn cycle_tab(mut s: AppState, forward: bool) {
+    let n = s.tabs.len()
+    if n <= 1u64 {
+        return
+    }
+    save_active_tab(mut s)
+    if forward {
+        s.active_tab = if s.active_tab + 1u64 < n { s.active_tab + 1u64 } else { 0u64 }
+    } else {
+        s.active_tab = if s.active_tab > 0u64 { s.active_tab - 1u64 } else { n - 1u64 }
+    }
+    load_active_tab(mut s)
+}
+
+fn open_location(mut s: AppState, path: str) needs { std.sys.Fs } {
+    navigate(mut s.folder, path)
+    s.path_text = s.folder.path.clone()
+    s.scroll_row = 0u64
+    s.scroll_rem = 0.0
+    s.notice = ""
+    s.notice_error = false
+}
+
+fn reset_scroll(mut s: AppState) {
+    s.scroll_row = 0u64
+    s.scroll_rem = 0.0
+}
+
+fn max_first_row(count: u64, view_h: f32) -> u64 {
+    if count == 0u64 {
+        return 0u64
+    }
+    let rows = if view_h > 0.0f32 { std.f32.to_u64(view_h / ROW_H) } else { 0u64 }
+    let visible = if rows < 1u64 { 1u64 } else { rows }
+    if visible >= count {
+        0u64
+    } else {
+        count - visible
+    }
+}
+
+fn apply_wheel(mut s: AppState, dy: f32, view_h: f32) {
+    let count = s.folder.order.len()
+    if count == 0u64 {
+        return
+    }
+    if !std.f32.is_finite(dy) {
+        return
+    }
+    let raw = std.u64.to_f32(s.scroll_row) + (s.scroll_rem + dy) / ROW_H
+    let fl = std.f32.floor(raw)
+    let raw_row = if fl >= 1.0f32 { std.f32.to_u64(fl) } else { 0u64 }
+    let max_first = max_first_row(count, view_h)
+    if raw_row > max_first {
+        s.scroll_row = max_first
+        s.scroll_rem = 0.0
+    } else {
+        s.scroll_row = raw_row
+        if raw_row == 0u64 && raw < 0.0f32 {
+            s.scroll_rem = 0.0
+        } else {
+            s.scroll_rem = (raw - fl) * ROW_H
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shell, draw, update
+
+fn shell(s: AppState, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "Blood Explorer", 1120.0, 720.0)
+    if s.folder.loading_meta {
+        sh.every("meta-tick", std.time.millis(8), Msg.MetaTick)
+    }
+}
+
+priv fn nav_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    symbol: str,
+    enabled: bool,
+    light: bool,
+    move msg: Msg,
+) {
+    let t = palette(light)
+    let ktheme: ui.tokens.Theme = if light { .Light } else { .Dark }
+    if enabled {
+        ui.kit.icon_button(mut v, key, label, symbol, .Md, .Ghost, ktheme, move msg)
+    } else {
+        let dim_st = v.style(ui.Style { opacity: 0.35 })
+        let ink = t.muted
+        v.row(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: dim_st }, |mut v| {
+            v.system_symbol("glyph", symbol, 16.0, 14.0, ui.FACE_REGULAR, ui.IconTint.Color { color: ink })
+            v.decorative()
+        })
+    }
+}
+
+priv fn command_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    symbol: str,
+    enabled: bool,
+    light: bool,
+    move msg: Msg,
+) {
+    let t = palette(light)
+    let ink = if enabled { t.text } else { t.muted }
+    let base = if enabled {
+        ui.Style {
+            pad: ui.Insets.xy(10.0, 0.0)
+            radius: 6.0
+            hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.08))
+            pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.14))
+        }
+    } else {
+        ui.Style {
+            pad: ui.Insets.xy(10.0, 0.0)
+            radius: 6.0
+            opacity: 0.38
+        }
+    }
+    let st = v.style(base)
+    let txt_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_MEDIUM)
+        color: .Some(ink)
+    })
+    v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, w: .Hug, align: .Center, gap: 6.0, style: st }, |mut v| {
+        if enabled {
+            v.on_click(move msg)
+        }
+        v.system_symbol("icon", symbol, 16.0, 13.0, ui.FACE_REGULAR, ui.IconTint.Color { color: ink })
+        v.text("label", label, txt_st)
+    })
+}
+
+fn sort_header(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    width: ui.Sizing,
+    col: SortColumn,
+    active_col: SortColumn,
+    sort_dir: SortDir,
+    st: ui.StyleId,
+) {
+    let text = if active_col == col {
+        if sort_dir is .Asc { "${label} ▲" } else { "${label} ▼" }
+    } else {
+        label
+    }
+    v.col(key, ui.Box { w: width, h: .Fixed { pt: 32.0 }, justify: .Center }, |mut v| {
+        v.on_click(Msg.SetSort(col))
+        v.text_box("label", text, .Fill, .Fixed { pt: 18.0 }, st)
+    })
+}
+
+priv fn sidebar_link(
+    mut v: ui.View<Msg>,
+    ix: u64,
+    label: str,
+    symbol: str,
+    active: bool,
+    light: bool,
+    move msg: Msg,
+    row_normal: ui.StyleId,
+    row_active: ui.StyleId,
+    text_st: ui.StyleId,
+) {
+    let t = palette(light)
+    let st = if active { row_active } else { row_normal }
+    let ink = if active { t.accent } else { t.muted }
+    v.row_ix(ix, ui.Box { h: .Fixed { pt: 30.0 }, w: .Fill, align: .Center, gap: 8.0, style: st }, |mut v| {
+        v.on_click(move msg)
+        v.system_symbol("icon", symbol, 16.0, 13.0, ui.FACE_REGULAR, ui.IconTint.Color { color: ink })
+        v.text_box("label", label, .Fill, .Fixed { pt: 18.0 }, text_st)
+    })
+}
+
+fn sync_v2_from_app(s: AppState) -> ExplorerV2State {
+    ExplorerV2State {
+        folder: FolderState {
+            path: s.folder.path.clone()
+            entries: []
+            order: []
+            selected: s.folder.selected
+            sort_col: s.folder.sort_col
+            sort_dir: s.folder.sort_dir
+            filter: s.folder.filter.clone()
+            show_hidden: s.folder.show_hidden
+            history: []
+            history_pos: 0u64
+            meta_ix: 0u64
+            loading_meta: false
+            error: s.folder.error.clone()
+        }
+        clipboard: ClipboardState {
+            mode: s.clipboard.mode
+            paths: clone_str_vec(s.clipboard.paths)
+        }
+        prompt: PromptState {
+            kind: s.prompt.kind
+            target_path: s.prompt.target_path.clone()
+            value: s.prompt.value.clone()
+            error: s.prompt.error.clone()
+        }
+        confirm: ConfirmState {
+            kind: s.confirm.kind
+            mode: s.confirm.mode
+            sources: clone_str_vec(s.confirm.sources)
+            destinations: clone_str_vec(s.confirm.destinations)
+            targets: clone_str_vec(s.confirm.targets)
+            message: s.confirm.message.clone()
+        }
+        status: s.notice.clone()
+    }
+}
+
+fn clone_str_vec(items: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        out.push(items[i].clone())
+    }
+    out
+}
+
+fn apply_v2_to_app(mut s: AppState, v2: ExplorerV2State, is_error: bool) needs { std.sys.Fs } {
+    s.clipboard = ClipboardState {
+        mode: v2.clipboard.mode
+        paths: clone_str_vec(v2.clipboard.paths)
+    }
+    s.prompt = PromptState {
+        kind: v2.prompt.kind
+        target_path: v2.prompt.target_path.clone()
+        value: v2.prompt.value.clone()
+        error: v2.prompt.error.clone()
+    }
+    s.confirm = ConfirmState {
+        kind: v2.confirm.kind
+        mode: v2.confirm.mode
+        sources: clone_str_vec(v2.confirm.sources)
+        destinations: clone_str_vec(v2.confirm.destinations)
+        targets: clone_str_vec(v2.confirm.targets)
+        message: v2.confirm.message.clone()
+    }
+    if v2.status.len() > 0u64 {
+        s.notice = v2.status.clone()
+        s.notice_error = is_error
+    }
+    if !same_path(v2.folder.path, s.folder.path) || v2.folder.entries.len() > 0u64 {
+        refresh(mut s.folder)
+        s.path_text = s.folder.path.clone()
+    }
+}
+
+/// Id of the text field inside the prompt modal (matches `ui.kit.dialog`'s layout keys).
+fn prompt_field_id() -> ui.Id {
+    ui.key("window").child("prompt_dialog").child("center").child("middle").child("panel").child("prompt_field")
+}
+
+fn selected_paths_vec(s: AppState) -> Vec<str> {
+    let out: Vec<str> = []
+    let p = selected_entry_path(s.folder)
+    if p.len() > 0u64 {
+        out.push(p)
+    }
+    out
+}
+
+fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
+    let light = is_light(s.theme)
+    let t = palette(light)
+    let ink_text = t.text
+    let ink_muted = t.muted
+    let ink_subtle = t.subtle
+    let ink_accent = t.accent
+    let surf = t.surface
+    let border = t.border
+    let bg = t.bg
+
+    // Window keyboard shortcuts.
+    v.key(.Left, ui.Mods { opt: true }, Msg.NavBack)
+    v.key(.Right, ui.Mods { opt: true }, Msg.NavForward)
+    v.key(.Up, ui.Mods { opt: true }, Msg.NavUp)
+    v.key(.F { n: 5u8 }, ui.Mods {}, Msg.Refresh)
+    v.key(.F { n: 2u8 }, ui.Mods {}, Msg.RenamePrompt)
+    v.key(.Delete, ui.Mods {}, Msg.RequestRecycleSelected)
+    // `cmd` is the primary shortcut modifier (Ctrl on Windows, Cmd on macOS); `ctrl` is the
+    // Windows/Super key on Windows.
+    v.key(.Char { ch: 110u32 }, ui.Mods { cmd: true, shift: true }, Msg.NewFolderPrompt)
+    v.key(.Char { ch: 99u32 }, ui.Mods { cmd: true }, Msg.CopySelected)
+    v.key(.Char { ch: 120u32 }, ui.Mods { cmd: true }, Msg.CutSelected)
+    v.key(.Char { ch: 118u32 }, ui.Mods { cmd: true }, Msg.PasteClipboard)
+    v.key(.Char { ch: 116u32 }, ui.Mods { cmd: true }, Msg.TabNew)
+    v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, Msg.TabCloseActive)
+    v.key(.Tab, ui.Mods { cmd: true }, Msg.TabNext)
+    v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true }, Msg.ToggleFavorite)
+    v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true, shift: true }, Msg.ToggleTheme)
+
+    let root_st = v.style(ui.Style { bg: .Some(bg) })
+    let tabstrip_st = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 0.0 } })
+    let card_st = v.style(ui.Style {
+        bg: .Some(surf)
+        border_w: 1.0
+        border: .Some(border)
+        radius: 8.0
+        clip_children: true
+    })
+    let clip_st = v.style(ui.Style { clip_children: true })
+    let sidebar_st = v.style(ui.Style {
+        bg: .Some(bg)
+        pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 }
+    })
+    let content_st = v.style(ui.Style {
+        bg: .Some(bg)
+        pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 8.0 }
+    })
+    let header_row_st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
+    let status_st = v.style(ui.Style { bg: .Some(surf), pad: ui.Insets.xy(14.0, 6.0) })
+    let command_st = v.style(ui.Style {
+        bg: .Some(surf)
+        pad: ui.Insets.xy(10.0, 4.0)
+    })
+    let nav_st = v.style(ui.Style {
+        bg: .Some(bg)
+        pad: ui.Insets { left: 10.0, top: 6.0, right: 12.0, bottom: 6.0 }
+    })
+
+    let header_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD)
+        color: .Some(ink_muted)
+    })
+    let header_right_st = v.style(ui.Style {
+        font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, ui.TextAlign.Right)
+        color: .Some(ink_muted)
+        text_align: .Some(ui.TextAlign.Right)
+    })
+    let name_st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        color: .Some(ink_text)
+    })
+    let side_text_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        color: .Some(ink_text)
+    })
+    let cell_st = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        color: .Some(ink_muted)
+    })
+    let size_st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_TABULAR_MONO, ui.TextAlign.Right)
+        color: .Some(ink_muted)
+        text_align: .Some(ui.TextAlign.Right)
+    })
+    let section_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_SEMIBOLD)
+        color: .Some(ink_subtle)
+    })
+    let status_text_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+        color: .Some(ink_muted)
+    })
+    let notice_err_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+        color: .Some(ui.Color.from_rgb(0xf87171u32, 1.0))
+    })
+    let notice_ok_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+        color: .Some(ui.Color.from_rgb(0x4ade80u32, 1.0))
+    })
+
+    let row_base = ui.Style {
+        pad: ui.Insets.xy(10.0, 0.0)
+        radius: 4.0
+        hover_bg: .Some(ui.Color.over_srgb(surf, ink_text, 0.07))
+        pressed_bg: .Some(ui.Color.over_srgb(surf, ink_text, 0.13))
+    }
+    let row_normal = v.style(row_base)
+    let row_selected = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(surf, ink_text, 0.16))
+        hover_bg: .Some(ui.Color.over_srgb(surf, ink_text, 0.20))
+        pressed_bg: .Some(ui.Color.over_srgb(surf, ink_text, 0.26))
+        ..row_base
+    })
+    let side_base = ui.Style {
+        pad: ui.Insets.xy(8.0, 0.0)
+        radius: 4.0
+        hover_bg: .Some(ui.Color.over_srgb(bg, ink_text, 0.08))
+        pressed_bg: .Some(ui.Color.over_srgb(bg, ink_text, 0.14))
+    }
+    let side_normal = v.style(side_base)
+    let side_active = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(bg, ink_text, 0.12))
+        hover_bg: .Some(ui.Color.over_srgb(bg, ink_text, 0.16))
+        ..side_base
+    })
+
+    let tab_idle = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(bg, ink_text, 0.04))
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 0.0)
+        hover_bg: .Some(ui.Color.over_srgb(bg, ink_text, 0.10))
+    })
+    let tab_active = v.style(ui.Style {
+        bg: .Some(surf)
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 0.0)
+        border_w: 1.0
+        border: .Some(border)
+    })
+    let tab_text = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_MEDIUM)
+        color: .Some(ink_text)
+    })
+    let tab_text_idle = v.style(ui.Style {
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+        color: .Some(ink_muted)
+    })
+
+    let prompt_open = !(s.prompt.kind is .None)
+    let confirm_open = !(s.confirm.kind is .None)
+    let is_overwrite = s.confirm.kind is .Overwrite
+    let prompt_title = if s.prompt.kind is .NewFolder { "New Folder" } else { "Rename Item" }
+    let prompt_label = if s.prompt.kind is .NewFolder { "Folder name" } else { "New name" }
+    let prompt_submit = if s.prompt.kind is .NewFolder { "Create" } else { "Rename" }
+    let confirm_title = if is_overwrite { "Confirm Overwrite" } else { "Confirm Recycle Bin" }
+
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root_st }, |mut v| {
+        v.col("root", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            // --- Tabs strip -----------------------------------------------
+            v.row("tab_strip", ui.Box { h: .Fixed { pt: 36.0 }, w: .Fill, align: .Center, gap: 4.0, style: tabstrip_st }, |mut v| {
+                for i in 0..s.tabs.len() {
+                    let active = i == s.active_tab
+                    let tab_path = if active { s.folder.path } else { s.tabs[i].folder.path }
+                    let title = tab_title(tab_path)
+                    let ts = if active { tab_active } else { tab_idle }
+                    let txt_st = if active { tab_text } else { tab_text_idle }
+                    let icon_ink = if active { ink_accent } else { ink_muted }
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: 30.0 }, w: .Fixed { pt: 176.0 }, align: .Center, gap: 6.0, style: ts }, |mut v| {
+                        v.on_click(Msg.TabSelect(i))
+                        v.system_symbol("tab_icon", "folder", 14.0, 12.0, ui.FACE_REGULAR, ui.IconTint.Color { color: icon_ink })
+                        v.text_box("tab_title", title, .Fill, .Fixed { pt: 18.0 }, txt_st)
+                        if s.tabs.len() > 1u64 {
+                            v.row("tab_close", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }, |mut v| {
+                                v.on_click(Msg.TabClose(i))
+                                v.system_symbol("tab_x", "xmark", 14.0, 10.0, ui.FACE_REGULAR, ui.IconTint.Color { color: ink_muted })
+                            })
+                        }
+                    })
+                }
+                ui.kit.icon_button(mut v, "new_tab", "New tab", "plus", .Sm, .Ghost, if light { .Light } else { .Dark }, Msg.TabNew)
+            })
+
+            // --- Command bar ----------------------------------------------
+            let has_folder = s.folder.path.len() > 0u64 && s.folder.error.len() == 0u64
+            let has_sel = selected_entry_path(s.folder).len() > 0u64
+            let has_clip = s.clipboard.paths.len() > 0u64
+            let pinned = s.folder.path.len() > 0u64 && is_favorite(s.favorites, s.folder.path)
+            let fav_label = if pinned { "Unpin" } else { "Pin" }
+            let fav_symbol = if pinned { "star.fill" } else { "star" }
+            v.row("command_bar", ui.Box { h: .Fixed { pt: 42.0 }, w: .Fill, align: .Center, gap: 2.0, style: command_st }, |mut v| {
+                command_button(mut v, "new_folder", "New Folder", "folder", has_folder, light, Msg.NewFolderPrompt)
+                command_button(mut v, "rename", "Rename", "pencil", has_sel, light, Msg.RenamePrompt)
+                command_button(mut v, "copy", "Copy", "doc.on.doc", has_sel, light, Msg.CopySelected)
+                command_button(mut v, "cut", "Cut", "doc", has_sel, light, Msg.CutSelected)
+                command_button(mut v, "paste", "Paste", "tray", has_folder && has_clip, light, Msg.PasteClipboard)
+                command_button(mut v, "delete", "Delete", "trash", has_sel, light, Msg.RequestRecycleSelected)
+                v.space()
+                command_button(mut v, "favorite", fav_label, fav_symbol, has_folder, light, Msg.ToggleFavorite)
+                command_button(mut v, "theme", if light { "Dark mode" } else { "Light mode" }, "gear", true, light, Msg.ToggleTheme)
+            })
+            ui.kit.divider_h(mut v, "command_divider", if light { .Light } else { .Dark })
+
+            // --- Navigation / address row ---------------------------------
+            v.row("nav_bar", ui.Box { h: .Fixed { pt: 48.0 }, w: .Fill, align: .Center, gap: 6.0, style: nav_st }, |mut v| {
+                nav_button(mut v, "back", "Back", "arrow.left", can_go_back(s.folder), light, Msg.NavBack)
+                nav_button(mut v, "forward", "Forward", "arrow.right", can_go_forward(s.folder), light, Msg.NavForward)
+                nav_button(mut v, "up", "Up one folder", "arrow.up", parent_path(s.folder.path).len() > 0u64, light, Msg.NavUp)
+                nav_button(mut v, "refresh", "Refresh", "arrow.clockwise", true, light, Msg.Refresh)
+
+                let pid = v.scope_id().child("path_field")
+                let path_st = v.style(ui.Style {
+                    bg: .Some(surf)
+                    border_w: 1.0
+                    border: .Some(border)
+                    radius: 6.0
+                    pad: ui.Insets.xy(8.0, 4.0)
+                    color: .Some(ink_text)
+                    font: ui.Font.sized(12.5, ui.FACE_MONO)
+                    focus_for: pid
+                })
+                v.field("path_field", "Path", s.path_text, ui.FieldSpec {
+                    w: .Fill
+                    h: .Fixed { pt: 32.0 }
+                    style: path_st
+                }, |move next| Msg.PathEdit(next))
+                v.on_key(.Enter, ui.Mods {}, Msg.PathSubmit)
+                v.on_key(.Escape, ui.Mods {}, Msg.PathReset)
+
+                let fid = v.scope_id().child("filter_field")
+                let filter_st = v.style(ui.Style {
+                    bg: .Some(surf)
+                    border_w: 1.0
+                    border: .Some(border)
+                    radius: 6.0
+                    pad: ui.Insets.xy(8.0, 4.0)
+                    color: .Some(ink_text)
+                    font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+                    focus_for: fid
+                })
+                v.field("filter_field", "Filter by name", s.folder.filter, ui.FieldSpec {
+                    w: .Fixed { pt: 184.0 }
+                    h: .Fixed { pt: 32.0 }
+                    style: filter_st
+                }, |move next| Msg.FilterEdit(next))
+
+                v.row("hidden_wrap", ui.Box { w: .Fixed { pt: 156.0 }, h: .Hug, align: .Center }, |mut v| {
+                    ui.kit.switch_compact(mut v, "show_hidden", "Hidden files", s.folder.show_hidden, Msg.ToggleHidden, if light { .Light } else { .Dark })
+                })
+            })
+
+            // --- Body: sidebar + content ----------------------------------
+            v.row("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                v.col("sidebar", ui.Box { w: .Fixed { pt: 208.0 }, h: .Fill, gap: 2.0, style: sidebar_st }, |mut v| {
+                    if s.favorites.len() > 0u64 {
+                        v.col("fav_head", ui.Box { pad: ui.Insets { left: 8.0, top: 4.0, bottom: 2.0 } }, |mut v| {
+                            v.text("fav_title", "FAVORITES", section_st)
+                        })
+                        v.col("fav_list", ui.Box { gap: 2.0 }, |mut v| {
+                            for i in 0..s.favorites.len() {
+                                let active = same_path(s.folder.path, s.favorites[i].path)
+                                sidebar_link(mut v, i, s.favorites[i].label, "star.fill", active, light, Msg.OpenFavorite(i), side_normal, side_active, side_text_st)
+                            }
+                        })
+                    }
+                    v.col("quick_head", ui.Box { pad: ui.Insets { left: 8.0, top: 8.0, bottom: 2.0 } }, |mut v| {
+                        v.text("quick_title", "QUICK ACCESS", section_st)
+                    })
+                    v.col("quick_list", ui.Box { gap: 2.0 }, |mut v| {
+                        for i in 0..s.quick.len() {
+                            let active = same_path(s.folder.path, s.quick[i].path)
+                            sidebar_link(mut v, i, s.quick[i].label, s.quick[i].symbol, active, light, Msg.OpenQuick(i), side_normal, side_active, side_text_st)
+                        }
+                    })
+                    v.col("drive_head", ui.Box { pad: ui.Insets { left: 8.0, top: 12.0, bottom: 2.0 } }, |mut v| {
+                        v.text("drives_title", "THIS PC", section_st)
+                    })
+                    v.col("drive_list", ui.Box { gap: 2.0 }, |mut v| {
+                        for i in 0..s.drives.len() {
+                            let root = s.drives[i].root
+                            let label = "${root}  ${s.drives[i].kind}"
+                            let active = same_path(s.folder.path, root) || is_under_path(s.folder.path, root)
+                            sidebar_link(mut v, i, label, "tray", active, light, Msg.OpenDrive(i), side_normal, side_active, side_text_st)
+                        }
+                    })
+                })
+
+                v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: content_st }, |mut v| {
+                    if s.folder.error.len() > 0u64 {
+                        v.col("error_box", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: card_st, pad: ui.Insets.all(16.0) }, |mut v| {
+                            ui.kit.callout(mut v, "error_callout", .Danger, "Folder unavailable", s.folder.error, if light { .Light } else { .Dark })
+                            v.row("error_actions", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                                ui.kit.button(mut v, "retry", "Try again", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, if light { .Light } else { .Dark }, Msg.Refresh)
+                                ui.kit.button(mut v, "up_error", "Go up", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, if light { .Light } else { .Dark }, Msg.NavUp)
+                            })
+                        })
+                        v.space()
+                    } else {
+                        v.col("card", ui.Box { w: .Fill, h: .Fill, style: card_st }, |mut v| {
+                            if s.folder.order.len() == 0u64 {
+                                if s.folder.filter.len() > 0u64 {
+                                    ui.kit.empty_state(
+                                        mut v,
+                                        "empty_filtered",
+                                        "folder",
+                                        "No matching items",
+                                        "Nothing here matches \"${s.folder.filter}\".",
+                                        "Clear filter",
+                                        if light { .Light } else { .Dark },
+                                        .Some(Msg.ClearFilter),
+                                    )
+                                } else {
+                                    ui.kit.empty_state(
+                                        mut v,
+                                        "empty_folder",
+                                        "folder",
+                                        "This folder is empty",
+                                        "There are no files or folders to show.",
+                                        "",
+                                        if light { .Light } else { .Dark },
+                                        .None,
+                                    )
+                                }
+                            } else {
+                                v.row("headers", ui.Box { h: .Fixed { pt: 32.0 }, w: .Fill, align: .Center, gap: 8.0, style: header_row_st }, |mut v| {
+                                    v.spacer("icon_pad", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 })
+                                    sort_header(mut v, "name_col", "Name", .Fill, SortColumn.Name, s.folder.sort_col, s.folder.sort_dir, header_st)
+                                    sort_header(mut v, "mod_col", "Date modified", .Fixed { pt: 140.0 }, SortColumn.Modified, s.folder.sort_col, s.folder.sort_dir, header_st)
+                                    sort_header(mut v, "type_col", "Type", .Fixed { pt: 100.0 }, SortColumn.Kind, s.folder.sort_col, s.folder.sort_dir, header_st)
+                                    sort_header(mut v, "size_col", "Size", .Fixed { pt: 92.0 }, SortColumn.Size, s.folder.sort_col, s.folder.sort_dir, header_right_st)
+                                })
+                                ui.kit.divider_h(mut v, "head_divider", if light { .Light } else { .Dark })
+                                v.col("list_clip", ui.Box { w: .Fill, h: .Fill, style: clip_st }, |mut v| {
+                                    let count = s.folder.order.len()
+                                    let first = if s.scroll_row >= count { count - 1u64 } else { s.scroll_row }
+                                    let vh = v.height()
+                                    let visible = std.f32.to_u64(vh / ROW_H) + 3u64
+                                    let end = if first + visible > count { count } else { first + visible }
+                                    v.col("list_inner", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                                        if first > 0u64 {
+                                            v.spacer("top_pad", .Fill, .Fixed { pt: ROW_H * std.u64.to_f32(first) })
+                                        }
+                                        for row in first..end {
+                                            let e_ix = s.folder.order[row]
+                                            let e_kind = s.folder.entries[e_ix].kind
+                                            let e_name = s.folder.entries[e_ix].name
+                                            let selected = is_selected(s.folder, row)
+                                            let row_st = if selected { row_selected } else { row_normal }
+                                            let sym = if e_kind is .Dir { "folder.fill" } else { "doc" }
+                                            let sym_color = if e_kind is .Dir { ink_accent } else { ink_muted }
+                                            v.row_ix(row, ui.Box { h: .Fixed { pt: ROW_H }, w: .Fill, align: .Center, gap: 8.0, style: row_st }, |mut v| {
+                                                v.on_click(Msg.Select(row))
+                                                v.system_symbol("icon", sym, 16.0, 13.0, ui.FACE_REGULAR, ui.IconTint.Color { color: sym_color })
+                                                v.text_box("name", e_name, .Fill, .Fixed { pt: 20.0 }, name_st)
+                                                v.text_box("modified", format_entry_modified(s.folder.entries[e_ix]), .Fixed { pt: 140.0 }, .Fixed { pt: 20.0 }, cell_st)
+                                                v.text_box("kind", kind_label(e_kind), .Fixed { pt: 100.0 }, .Fixed { pt: 20.0 }, cell_st)
+                                                v.text_box("size", format_entry_size(s.folder.entries[e_ix]), .Fixed { pt: 92.0 }, .Fixed { pt: 20.0 }, size_st)
+                                            })
+                                            v.on_input(|move ev| -> ui.Reply<Msg> {
+                                                if ev.kind is .Down { button: .Left, clicks } {
+                                                    if clicks >= 2u32 {
+                                                        return .Send(Msg.Activate(row))
+                                                    }
+                                                }
+                                                .Pass
+                                            })
+                                        }
+                                    })
+                                })
+                                v.on_input(|move ev| -> ui.Reply<Msg> {
+                                    if ev.kind is .Wheel { dy } {
+                                        return .Send(Msg.Wheel { dy, view_h: ev.rect.h })
+                                    }
+                                    .Pass
+                                })
+                            }
+                        })
+                    }
+                })
+            })
+
+            // --- Status bar -----------------------------------------------
+            ui.kit.divider_h(mut v, "status_divider", if light { .Light } else { .Dark })
+            v.row("status", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: status_st }, |mut v| {
+                let total = s.folder.entries.len()
+                let shown = s.folder.order.len()
+                let item_word = if total == 1u64 { "item" } else { "items" }
+                let count_text = if shown == total { "${total} ${item_word}" } else { "${shown} of ${total} ${item_word}" }
+                v.text("count", count_text, status_text_st)
+                if selected_row(s.folder) is .Some(sel_row) {
+                    if sel_row < s.folder.order.len() {
+                        let e_ix = s.folder.order[sel_row]
+                        let e = s.folder.entries[e_ix]
+                        let sz = format_entry_size(e)
+                        let sel_text = if sz.len() > 0u64 { "1 item selected  ${sz}" } else { "1 item selected" }
+                        v.text("selected", sel_text, status_text_st)
+                    }
+                }
+                v.space()
+                if s.notice.len() > 0u64 {
+                    let notice_st = if s.notice_error { notice_err_st } else { notice_ok_st }
+                    v.text("notice", s.notice, notice_st)
+                    v.on_click(Msg.DismissNotice)
+                    v.describe_click_label("Dismiss message")
+                }
+                if s.folder.loading_meta {
+                    v.text("loading", "Loading details…", status_text_st)
+                }
+            })
+        })
+
+        // --- Modal dialogs ------------------------------------------------
+        ui.kit.dialog(mut v, "prompt_dialog", prompt_open, prompt_title, if light { .Light } else { .Dark }, Msg.PromptCancel, |mut v| {
+            let dt = palette(light)
+            let field_id = v.scope_id().child("prompt_field")
+            let field_st = v.style(ui.Style {
+                bg: .Some(dt.bg)
+                border_w: 1.0
+                border: .Some(dt.border)
+                radius: 6.0
+                pad: ui.Insets.xy(8.0, 4.0)
+                color: .Some(dt.text)
+                font: ui.Font.sized(12.5, ui.FACE_REGULAR)
+                focus_for: field_id
+            })
+            v.field("prompt_field", prompt_label, s.prompt.value, ui.FieldSpec {
+                w: .Fill
+                h: .Fixed { pt: 32.0 }
+                style: field_st
+            }, |move next| Msg.PromptEdit(next))
+            v.on_key(.Enter, ui.Mods {}, Msg.PromptSubmit)
+            v.on_key(.Escape, ui.Mods {}, Msg.PromptCancel)
+            if s.prompt.error.len() > 0u64 {
+                let err_st = v.style(ui.Style {
+                    font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                    color: .Some(ui.Color.from_rgb(0xf87171u32, 1.0))
+                })
+                v.text("prompt_err", s.prompt.error, err_st)
+            }
+            v.row("prompt_actions", ui.Box { h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+                ui.kit.button(mut v, "prompt_cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, if light { .Light } else { .Dark }, Msg.PromptCancel)
+                ui.kit.button(mut v, "prompt_ok", prompt_submit, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, if light { .Light } else { .Dark }, Msg.PromptSubmit)
+            })
+        })
+
+        ui.kit.dialog(mut v, "confirm_dialog", confirm_open, confirm_title, if light { .Light } else { .Dark }, Msg.ConfirmCancel, |mut v| {
+            let dt = palette(light)
+            let confirm_msg = if s.confirm.message.len() > 0u64 {
+                s.confirm.message.clone()
+            } else if is_overwrite {
+                "Overwrite existing item(s)?"
+            } else {
+                "Move selected item(s) to the Recycle Bin?"
+            }
+            let msg_st = v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                color: .Some(dt.text)
+            })
+            v.text("confirm_msg", confirm_msg, msg_st)
+            v.row("confirm_actions", ui.Box { h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+                ui.kit.button(mut v, "confirm_cancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, if light { .Light } else { .Dark }, Msg.ConfirmCancel)
+                if is_overwrite {
+                    ui.kit.button(mut v, "confirm_ok", "Overwrite", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, if light { .Light } else { .Dark }, Msg.ConfirmOverwrite)
+                } else {
+                    ui.kit.button(mut v, "confirm_ok", "Move to Recycle Bin", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, if light { .Light } else { .Dark }, Msg.ConfirmRecycle)
+                }
+            })
+        })
+    })
+}
+
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env, WinShellSys } {
     match move msg {
-        Msg.Select(index) => select_row(mut s, index)
+        .Select(row) => {
+            select_row(mut s.folder, row)
+        }
+        .Activate(row) => {
+            if row < s.folder.order.len() {
+                select_row(mut s.folder, row)
+                let e_ix = s.folder.order[row]
+                let name = s.folder.entries[e_ix].name.clone()
+                let kind = s.folder.entries[e_ix].kind
+                let full = join_path(s.folder.path, name)
+                if kind is std.sys.FileKind.Dir {
+                    open_location(mut s, full)
+                } else {
+                    let opened = open_with_shell(full)
+                    if opened {
+                        s.notice = "Opened \"${name}\"."
+                        s.notice_error = false
+                    } else {
+                        s.notice = "Could not open \"${name}\" with its default program."
+                        s.notice_error = true
+                    }
+                }
+            }
+        }
+        .NavBack => {
+            if go_back(mut s.folder) {
+                s.path_text = s.folder.path.clone()
+                reset_scroll(mut s)
+                s.notice = ""
+                s.notice_error = false
+            }
+        }
+        .NavForward => {
+            if go_forward(mut s.folder) {
+                s.path_text = s.folder.path.clone()
+                reset_scroll(mut s)
+                s.notice = ""
+                s.notice_error = false
+            }
+        }
+        .NavUp => {
+            if go_up(mut s.folder) {
+                s.path_text = s.folder.path.clone()
+                reset_scroll(mut s)
+                s.notice = ""
+                s.notice_error = false
+            }
+        }
+        .Refresh => {
+            refresh(mut s.folder)
+            s.path_text = s.folder.path.clone()
+            reset_scroll(mut s)
+            s.notice = ""
+            s.notice_error = false
+            s.drives = list_drives()
+            s.quick = build_quick()
+        }
+        .PathEdit(next) => {
+            s.path_text = move next
+        }
+        .PathSubmit => {
+            let trimmed = std.text.trim(s.path_text)
+            if trimmed.len() == 0u64 {
+                s.path_text = s.folder.path.clone()
+            } else {
+                open_location(mut s, trimmed)
+            }
+        }
+        .PathReset => {
+            s.path_text = s.folder.path.clone()
+        }
+        .SetSort(col) => {
+            set_sort(mut s.folder, col)
+            reset_scroll(mut s)
+        }
+        .FilterEdit(next) => {
+            set_filter(mut s.folder, next)
+            reset_scroll(mut s)
+        }
+        .ClearFilter => {
+            set_filter(mut s.folder, "")
+            reset_scroll(mut s)
+        }
+        .ToggleHidden => {
+            toggle_hidden(mut s.folder)
+            reset_scroll(mut s)
+        }
+        .OpenQuick(i) => {
+            if i < s.quick.len() {
+                let p = s.quick[i].path.clone()
+                open_location(mut s, p)
+            }
+        }
+        .OpenDrive(i) => {
+            if i < s.drives.len() {
+                let p = s.drives[i].root.clone()
+                open_location(mut s, p)
+            }
+        }
+        .Wheel { dy, view_h } => {
+            apply_wheel(mut s, dy, view_h)
+        }
+        .MetaTick => {
+            if s.folder.loading_meta {
+                if s.folder.entries.len() <= 512u64 {
+                    load_meta_all(mut s.folder)
+                } else {
+                    load_meta_chunk(mut s.folder, 96u64)
+                }
+                if !s.folder.loading_meta {
+                    if (s.folder.sort_col is .Size) || (s.folder.sort_col is .Modified) {
+                        apply_view(mut s.folder)
+                        reset_scroll(mut s)
+                    }
+                }
+            }
+        }
+        .DismissNotice => {
+            s.notice = ""
+            s.notice_error = false
+        }
+        .NewFolderPrompt => {
+            let v2 = sync_v2_from_app(s)
+            open_new_folder_prompt(mut v2, "")
+            apply_v2_to_app(mut s, v2, false)
+            cmds.after(std.time.millis(0), Msg.PromptFocus)
+        }
+        .RenamePrompt => {
+            let target = selected_entry_path(s.folder)
+            if target.len() > 0u64 {
+                let v2 = sync_v2_from_app(s)
+                open_rename_prompt(mut v2, target)
+                apply_v2_to_app(mut s, v2, false)
+                cmds.after(std.time.millis(0), Msg.PromptFocus)
+            }
+        }
+        .PromptFocus => {
+            match s.prompt.kind {
+                PromptKind.NewFolder => cmds.focus(prompt_field_id())
+                PromptKind.Rename => cmds.focus(prompt_field_id())
+                PromptKind.None => {}
+            }
+        }
+        .PromptEdit(next) => {
+            s.prompt.value = move next
+            s.prompt.error = ""
+        }
+        .PromptSubmit => {
+            let v2 = sync_v2_from_app(s)
+            let ok = match s.prompt.kind {
+                PromptKind.NewFolder => submit_new_folder(mut v2)
+                PromptKind.Rename => submit_rename(mut v2)
+                PromptKind.None => false
+            }
+            apply_v2_to_app(mut s, v2, !ok)
+        }
+        .PromptCancel => {
+            let v2 = sync_v2_from_app(s)
+            cancel_prompt(mut v2)
+            apply_v2_to_app(mut s, v2, false)
+        }
+        .CopySelected => {
+            let paths = selected_paths_vec(s)
+            if paths.len() > 0u64 {
+                let v2 = sync_v2_from_app(s)
+                clipboard_copy(mut v2, paths)
+                apply_v2_to_app(mut s, v2, false)
+            }
+        }
+        .CutSelected => {
+            let paths = selected_paths_vec(s)
+            if paths.len() > 0u64 {
+                let v2 = sync_v2_from_app(s)
+                clipboard_cut(mut v2, paths)
+                apply_v2_to_app(mut s, v2, false)
+            }
+        }
+        .PasteClipboard => {
+            let v2 = sync_v2_from_app(s)
+            let ok = begin_paste(mut v2)
+            let is_err = !ok && (v2.confirm.kind is .None)
+            apply_v2_to_app(mut s, v2, is_err)
+        }
+        .ConfirmOverwrite => {
+            let v2 = sync_v2_from_app(s)
+            let ok = confirm_overwrite(mut v2)
+            apply_v2_to_app(mut s, v2, !ok)
+        }
+        .RequestRecycleSelected => {
+            let paths = selected_paths_vec(s)
+            let v2 = sync_v2_from_app(s)
+            let ok = request_recycle(mut v2, paths)
+            apply_v2_to_app(mut s, v2, !ok)
+        }
+        .ConfirmRecycle => {
+            let v2 = sync_v2_from_app(s)
+            let ok = confirm_recycle(mut v2)
+            apply_v2_to_app(mut s, v2, !ok)
+        }
+        .ConfirmCancel => {
+            let v2 = sync_v2_from_app(s)
+            cancel_confirm(mut v2)
+            apply_v2_to_app(mut s, v2, false)
+        }
+        .TabNew => {
+            open_new_tab(mut s)
+        }
+        .TabClose(i) => {
+            close_tab(mut s, i)
+        }
+        .TabCloseActive => {
+            if s.tabs.len() > 1u64 {
+                close_tab(mut s, s.active_tab)
+            }
+        }
+        .TabSelect(i) => {
+            switch_tab(mut s, i)
+        }
+        .TabNext => {
+            cycle_tab(mut s, true)
+        }
+        .TabPrev => {
+            cycle_tab(mut s, false)
+        }
+        .ToggleFavorite => {
+            let p = s.folder.path.clone()
+            if p.len() > 0u64 {
+                let was = is_favorite(s.favorites, p)
+                let next = toggle_favorite(s.favorites, p)
+                s.favorites = next
+                s.notice = if was { "Removed from favorites" } else { "Pinned to favorites" }
+                s.notice_error = false
+            }
+        }
+        .RemoveFavorite(i) => {
+            if i < s.favorites.len() {
+                let p = s.favorites[i].path.clone()
+                let next = remove_favorite(s.favorites, p)
+                s.favorites = next
+            }
+        }
+        .OpenFavorite(i) => {
+            if i < s.favorites.len() {
+                let p = s.favorites[i].path.clone()
+                open_location(mut s, p)
+            }
+        }
+        .ToggleTheme => {
+            s.theme = toggle_theme(s.theme)
+        }
     }
 }
 
@@ -64,15 +1217,25 @@ fn start_path() -> str needs { std.sys.Env } {
     if args.len() > 0 {
         return args[0].clone()
     }
-    if std.sys.Env.var("USERPROFILE") is .Some(home) {
-        return home
-    }
-    "C:\\"
+    home_path()
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
-    let state = FolderState.open(start_path())
-    provide { ui.WindowHost } {
-        ui.app.run("Blood Explorer", 780.0, 460.0, state, draw, on)
+    provide { WinShellSys, ui.WindowHost } {
+        let state = AppState.start(start_path())
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        let opened = false
+        while r.next(
+            mut state,
+            { s, mut sh => shell(s, mut sh) },
+            { wid, s, mut v => draw(wid, s, mut v) },
+            { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) },
+        ) {
+            if r.is_open(.Main) {
+                opened = true
+            }
+        }
+        if opened { 0u8 } else { 2u8 }
     }
 }

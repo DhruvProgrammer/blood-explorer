@@ -1,0 +1,76 @@
+namespace blood_explorer
+
+// Windows-specific operations: drives, opening files, and Recycle Bin deletes.
+// The C shim is compiled only on Windows (see package.blood).
+
+pub struct DriveInfo {
+    pub root: str
+    pub kind: str
+}
+
+@repr(C)
+struct WidePath {
+    units: [u16; 1024]
+}
+
+@target(os: "windows")
+pub extern service WinShellSys {
+    fn bx_shell_open(path: WidePath) -> i32 = "bx_shell_open"
+    fn bx_recycle(path: WidePath) -> i32 = "bx_recycle"
+    fn bx_logical_drives() -> u32 = "bx_logical_drives"
+    fn bx_drive_type(letter: u32) -> u32 = "bx_drive_type"
+}
+
+fn wide_path(s: str) -> WidePath {
+    let wide = std.sys.utf8_to_utf16_nul(s)
+    let out = WidePath { units: [0u16; 1024] }
+    let n: u64 = if wide.len() < 1024u64 { wide.len() } else { 1023u64 }
+    for i in 0u64..n {
+        out.units[i] = wide[i]
+    }
+    out
+}
+
+/// Logical drives on this PC, e.g. `C:\`.
+pub fn list_drives() -> Vec<DriveInfo> needs { WinShellSys } {
+    let out: Vec<DriveInfo> = []
+    if !(std.os.target() is .Windows) {
+        return out
+    }
+    let mask: u32 = WinShellSys.bx_logical_drives()
+    for i in 0u32..26u32 {
+        if (mask & (1u32 << i)) != 0u32 {
+            let letter = std.text.from_scalar(65u32 + i)
+            let root = "${letter}:\\"
+            let code: u32 = WinShellSys.bx_drive_type(i)
+            let kind = match code {
+                2u32 => "Removable"
+                3u32 => "Local Disk"
+                4u32 => "Network"
+                5u32 => "CD Drive"
+                6u32 => "RAM Disk"
+                _ => "Drive"
+            }
+            out.push(DriveInfo { root, kind })
+        }
+    }
+    out
+}
+
+/// Opens a file or folder with its default Windows program.
+pub fn open_with_shell(path: str) -> bool needs { WinShellSys } {
+    if !(std.os.target() is .Windows) {
+        return false
+    }
+    let code: i32 = WinShellSys.bx_shell_open(wide_path(path))
+    code != 0
+}
+
+/// Sends a file or folder to the Recycle Bin. Returns false if Windows refused.
+pub fn recycle_path(path: str) -> bool needs { WinShellSys } {
+    if !(std.os.target() is .Windows) {
+        return false
+    }
+    let code: i32 = WinShellSys.bx_recycle(wide_path(path))
+    code != 0
+}

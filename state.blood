@@ -1,34 +1,906 @@
 namespace blood_explorer
 
-/// Everything the window needs to draw one folder. No window or filesystem handles inside.
+// Everything the window needs to draw one folder. No window or filesystem handles inside.
+
+@derive(Copy, Eq)
+pub enum SortColumn { Name, Kind, Size, Modified }
+
+@derive(Copy, Eq)
+pub enum SortDir { Asc, Desc }
+
+/// One listed entry plus metadata filled in lazily in chunks.
+pub struct Entry {
+    pub name: str
+    pub name_lower: str
+    pub kind: std.sys.FileKind = .File
+    pub size: u64 = 0u64
+    pub modified_ns: i64 = 0i64
+    pub hidden: bool = false
+    pub meta: bool = false
+}
+
+/// Snapshot of one folder: listing, visible order, selection, sort, filter, history.
 pub struct FolderState {
-    pub path: str
-    pub entries: Vec<std.sys.DirEntry>
-    pub error: str = ""
+    pub path: str = ""
+    pub entries: Vec<Entry> = []
+    /// Visible rows: each value indexes `entries` after filtering and sorting.
+    pub order: Vec<u64> = []
+    /// Selected entry index (not row index), so selection follows the entry across sorts/filters.
     pub selected: Option<u64> = .None
+    pub sort_col: SortColumn = .Name
+    pub sort_dir: SortDir = .Asc
+    pub filter: str = ""
+    pub show_hidden: bool = false
+    pub history: Vec<str> = []
+    pub history_pos: u64 = 0u64
+    /// Next entry index whose metadata has not been read yet.
+    pub meta_ix: u64 = 0u64
+    pub loading_meta: bool = false
+    pub error: str = ""
 }
 
-/// Loads one folder into a fresh state. Failures become a message instead of crashing.
-pub fn FolderState.open(path: str) -> FolderState needs { std.sys.Fs } {
+// ---------------------------------------------------------------------------
+// Path helpers
+
+fn is_ascii_alpha_byte(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+/// Path syntax family inferred from the text itself.
+pub fn path_flavor(p: str) -> std.path.PathFlavor {
+    if p.len() >= 2u64 && is_ascii_alpha_byte(std.text.byte(p, 0u64)) && std.text.byte(p, 1u64) == 58u8 {
+        return .Windows
+    }
+    if std.text.contains(p, "\\") {
+        return .Windows
+    }
+    if std.text.starts_with(p, "//") {
+        return .Windows
+    }
+    if std.text.starts_with(p, "/") {
+        return .Posix
+    }
+    std.path.host_flavor()
+}
+
+/// Trims and canonicalizes a path without touching the filesystem. Empty input stays empty.
+pub fn normalize_path(p: str) -> str {
+    let t = std.text.trim(p)
+    if t.len() == 0u64 {
+        return ""
+    }
+    let f = path_flavor(t)
+    let n = std.path.normalize_in(f, t)
+    if f is .Windows && n.len() == 2u64 && std.text.byte(n, 1u64) == 58u8 {
+        return "${n}\\"
+    }
+    n
+}
+
+/// Joins a child name onto a folder path using that path's own separator.
+pub fn join_path(dir: str, name: str) -> str {
+    std.path.join_in(path_flavor(dir), dir, name)
+}
+
+/// Parent folder of `p`, or "" when `p` has no parent (empty or a root).
+pub fn parent_path(p: str) -> str {
+    let n = normalize_path(p)
+    if n.len() == 0u64 {
+        return ""
+    }
+    let f = path_flavor(n)
+    if std.path.is_root_in(f, n) {
+        return ""
+    }
     try {
-        FolderState { path: path.clone(), entries: list_entries(path)? }
+        let up = std.path.parent_in(f, n)?
+        normalize_path(up)
     } catch {
-        e => FolderState { path: path.clone(), entries: Vec.new(), error: error_text(e) },
+        e => {
+            let _ = e
+            ""
+        }
     }
 }
 
-/// Moves the selection to an existing row; out-of-range indexes are ignored.
-pub fn select_row(mut s: FolderState, index: u64) {
-    if index < s.entries.len() {
-        s.selected = .Some(index)
+/// Whether two paths name the same folder; Windows paths compare case-insensitively.
+pub fn same_path(a: str, b: str) -> bool {
+    let na = normalize_path(a)
+    let nb = normalize_path(b)
+    if na.len() == 0u64 || nb.len() == 0u64 {
+        return na == nb
+    }
+    if (path_flavor(na) is .Windows) || (path_flavor(nb) is .Windows) {
+        return std.text.eq_fold(na, nb)
+    }
+    na == nb
+}
+
+/// Whether `path` is strictly inside `dir`.
+pub fn is_under_path(path: str, dir: str) -> bool {
+    let np = normalize_path(path)
+    let nd = normalize_path(dir)
+    if np.len() == 0u64 || nd.len() == 0u64 {
+        return false
+    }
+    let f = if (path_flavor(np) is .Windows) || (path_flavor(nd) is .Windows) {
+        std.path.PathFlavor.Windows
+    } else {
+        std.path.PathFlavor.Posix
+    }
+    std.path.is_under_in(f, np, nd)
+}
+
+// ---------------------------------------------------------------------------
+// Sorting, filtering, hidden files
+
+pub fn kind_rank(kind: std.sys.FileKind) -> u64 {
+    match kind {
+        std.sys.FileKind.Dir => 0u64
+        std.sys.FileKind.File => 1u64
+        std.sys.FileKind.Symlink => 2u64
+        std.sys.FileKind.Other => 3u64
     }
 }
 
-/// Whether row `index` is the selected one.
-pub fn is_selected(s: FolderState, index: u64) -> bool {
+fn flip_order(o: std.Ordering) -> std.Ordering {
+    if o is .Less {
+        return .Greater
+    }
+    if o is .Greater {
+        return .Less
+    }
+    .Equal
+}
+
+struct NameKey {
+    name: str
+    lower: str
+}
+
+fn compare_tie(a: NameKey, b: NameKey) -> std.Ordering {
+    let by_lower = std.text.cmp(a.lower, b.lower)
+    if by_lower is .Equal {
+        return std.text.cmp(a.name, b.name)
+    }
+    by_lower
+}
+
+fn compare_names(a: NameKey, b: NameKey, dir: SortDir) -> std.Ordering {
+    let by_lower = std.text.cmp(a.lower, b.lower)
+    if by_lower is .Equal {
+        return std.text.cmp(a.name, b.name)
+    }
+    if dir is .Desc {
+        return flip_order(by_lower)
+    }
+    by_lower
+}
+
+fn compare_value_ord(cmp: std.Ordering, asc: bool) -> std.Ordering {
+    if asc {
+        return cmp
+    }
+    flip_order(cmp)
+}
+
+/// Compares two entry indexes for the visible order. Folders always group before files.
+pub fn compare_entries(entries: Vec<Entry>, a: u64, b: u64, col: SortColumn, dir: SortDir) -> std.Ordering {
+    let ad = entries[a].kind is std.sys.FileKind.Dir
+    let bd = entries[b].kind is std.sys.FileKind.Dir
+    if ad && !bd {
+        return .Less
+    }
+    if !ad && bd {
+        return .Greater
+    }
+    let ka = NameKey { name: entries[a].name.clone(), lower: entries[a].name_lower.clone() }
+    let kb = NameKey { name: entries[b].name.clone(), lower: entries[b].name_lower.clone() }
+    let asc = dir is .Asc
+    let ord = match col {
+        SortColumn.Name => compare_names(ka, kb, dir)
+        SortColumn.Kind => {
+            let ka = kind_rank(entries[a].kind)
+            let kb = kind_rank(entries[b].kind)
+            if ka == kb {
+                .Equal
+            } else if (ka < kb) == asc {
+                .Less
+            } else {
+                .Greater
+            }
+        }
+        SortColumn.Size => {
+            let sa = if ad { 0u64 } else { entries[a].size }
+            let sb = if bd { 0u64 } else { entries[b].size }
+            if sa == sb {
+                .Equal
+            } else if (sa < sb) == asc {
+                .Less
+            } else {
+                .Greater
+            }
+        }
+        SortColumn.Modified => {
+            let ma = entries[a].modified_ns
+            let mb = entries[b].modified_ns
+            if ma == mb {
+                .Equal
+            } else if (ma < mb) == asc {
+                .Less
+            } else {
+                .Greater
+            }
+        }
+    }
+    if ord is .Equal {
+        return compare_tie(ka, kb)
+    }
+    ord
+}
+
+/// Rebuilds `order` from `entries`, `filter`, `show_hidden`, `sort_col`, and `sort_dir`.
+pub fn apply_view(mut s: FolderState) {
+    let out: Vec<u64> = []
+    let needle = std.text.lower(s.filter)
+    let filtering = needle.len() > 0u64
+    for i in 0..s.entries.len() {
+        if !s.show_hidden && s.entries[i].hidden {
+            continue
+        }
+        if filtering && !std.text.contains(s.entries[i].name_lower, needle) {
+            continue
+        }
+        out.push(i)
+    }
+    let col = s.sort_col
+    let dir = s.sort_dir
+    out.sort_by(|a: u64, b: u64| -> std.Ordering {
+        compare_entries(s.entries, a, b, col, dir)
+    })
+    s.order = move out
     if s.selected is .Some(sel) {
-        sel == index
+        let still = for j in 0..s.order.len() {
+            if s.order[j] == sel {
+                break true
+            }
+        } else {
+            false
+        }
+        if !still {
+            s.selected = .None
+        }
+    }
+}
+
+/// Flips the current sort direction, or switches to `col` ascending.
+pub fn set_sort(mut s: FolderState, col: SortColumn) {
+    if s.sort_col == col {
+        s.sort_dir = if s.sort_dir is .Asc { .Desc } else { .Asc }
+    } else {
+        s.sort_col = col
+        s.sort_dir = .Asc
+    }
+    apply_view(mut s)
+}
+
+pub fn set_filter(mut s: FolderState, text: str) {
+    s.filter = text.clone()
+    apply_view(mut s)
+}
+
+pub fn toggle_hidden(mut s: FolderState) {
+    s.show_hidden = !s.show_hidden
+    apply_view(mut s)
+}
+
+// ---------------------------------------------------------------------------
+// Loading and metadata
+
+fn load_folder(mut s: FolderState, path: str) needs { std.sys.Fs } {
+    let norm = normalize_path(path)
+    s.path = norm
+    s.selected = .None
+    s.meta_ix = 0u64
+    s.entries.clear()
+    s.order.clear()
+    try {
+        let listed = list_entries(s.path)?
+        s.error = ""
+        for i in 0..listed.len() {
+            let name = listed[i].name.clone()
+            if name == "." || name == ".." {
+                continue
+            }
+            let lower = std.text.lower(name)
+            let hidden = listed[i].hidden || name.starts_with(".")
+            let kind = listed[i].kind
+            s.entries.push(Entry {
+                name: move name
+                name_lower: lower
+                kind
+                hidden
+                meta: false
+            })
+        }
+    } catch {
+        e => {
+            s.entries.clear()
+            s.error = error_text(e)
+        }
+    }
+    s.loading_meta = s.entries.len() > 0u64
+    apply_view(mut s)
+}
+
+/// Lists a folder and returns immediately; metadata and view defaults are ready to draw.
+pub fn FolderState.open_begin(path: str) -> FolderState needs { std.sys.Fs } {
+    let norm = normalize_path(path)
+    let s = FolderState {
+        path: norm.clone()
+        history: [norm]
+    }
+    let p = s.path.clone()
+    load_folder(mut s, p)
+    s
+}
+
+/// Reads metadata for up to `limit` entries; call repeatedly to finish large folders.
+pub fn load_meta_chunk(mut s: FolderState, limit: u64) needs { std.sys.Fs } {
+    let done = 0u64
+    while s.meta_ix < s.entries.len() && done < limit {
+        let i = s.meta_ix
+        let full = join_path(s.path, s.entries[i].name)
+        s.entries[i].meta = true
+        try {
+            let m = stat_meta(full)?
+            s.entries[i].size = m.size
+            s.entries[i].modified_ns = m.modified_ns
+        } catch {
+            e => {
+                let _ = e
+                s.entries[i].size = 0u64
+                s.entries[i].modified_ns = 0i64
+            }
+        }
+        s.meta_ix = i + 1u64
+        done += 1u64
+    }
+    s.loading_meta = s.meta_ix < s.entries.len()
+}
+
+/// Drains every pending metadata chunk and refreshes the sorted order.
+pub fn load_meta_all(mut s: FolderState) needs { std.sys.Fs } {
+    while s.loading_meta {
+        load_meta_chunk(mut s, 256u64)
+    }
+    apply_view(mut s)
+}
+
+// ---------------------------------------------------------------------------
+// History and navigation
+
+/// Opens `path`, recording it in history unless it is the folder already shown.
+/// An empty path is ignored. Re-opening the same folder refreshes it without a history entry.
+pub fn navigate(mut s: FolderState, path: str) needs { std.sys.Fs } {
+    let norm = normalize_path(path)
+    if norm.len() == 0u64 {
+        return
+    }
+    if same_path(norm, s.path) {
+        let p = s.path.clone()
+        load_folder(mut s, p)
+        return
+    }
+    let pos = s.history_pos + 1u64
+    if pos < s.history.len() {
+        s.history.truncate(pos)
+    }
+    s.history.push(norm.clone())
+    s.history_pos = pos
+    load_folder(mut s, norm)
+}
+
+/// Re-lists the current folder without changing history.
+pub fn refresh(mut s: FolderState) needs { std.sys.Fs } {
+    if s.path.len() == 0u64 {
+        return
+    }
+    let p = s.path.clone()
+    load_folder(mut s, p)
+}
+
+pub fn can_go_back(s: FolderState) -> bool {
+    s.history_pos > 0u64
+}
+
+pub fn can_go_forward(s: FolderState) -> bool {
+    s.history_pos + 1u64 < s.history.len()
+}
+
+pub fn go_back(mut s: FolderState) -> bool needs { std.sys.Fs } {
+    if s.history_pos == 0u64 {
+        return false
+    }
+    let pos = s.history_pos - 1u64
+    let p = s.history[pos].clone()
+    s.history_pos = pos
+    load_folder(mut s, p)
+    true
+}
+
+pub fn go_forward(mut s: FolderState) -> bool needs { std.sys.Fs } {
+    let next = s.history_pos + 1u64
+    if next >= s.history.len() {
+        return false
+    }
+    let p = s.history[next].clone()
+    s.history_pos = next
+    load_folder(mut s, p)
+    true
+}
+
+pub fn go_up(mut s: FolderState) -> bool needs { std.sys.Fs } {
+    let up = parent_path(s.path)
+    if up.len() == 0u64 || same_path(up, s.path) {
+        return false
+    }
+    navigate(mut s, up)
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Selection
+
+/// Selects the entry shown at visible row `row`; out-of-range rows are ignored.
+pub fn select_row(mut s: FolderState, row: u64) {
+    if row < s.order.len() {
+        s.selected = .Some(s.order[row])
+    }
+}
+
+/// Whether visible row `row` holds the selected entry.
+pub fn is_selected(s: FolderState, row: u64) -> bool {
+    if row >= s.order.len() {
+        return false
+    }
+    if s.selected is .Some(sel) {
+        sel == s.order[row]
     } else {
         false
     }
+}
+
+/// Visible row holding the selected entry, if it is still visible.
+fn selected_row(s: FolderState) -> Option<u64> {
+    if s.selected is .Some(sel) {
+        for i in 0..s.order.len() {
+            if s.order[i] == sel {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Display formatting
+
+fn size_unit_label(unit: u32) -> str {
+    match unit {
+        0u32 => "B"
+        1u32 => "KB"
+        2u32 => "MB"
+        3u32 => "GB"
+        4u32 => "TB"
+        _ => "PB"
+    }
+}
+
+/// Human-readable size using binary units and one rounded decimal above bytes.
+pub fn format_bytes(size: u64) -> str {
+    if size < 1024u64 {
+        return "${size} B"
+    }
+    let unit: u32 = 0u32
+    let divisor: u64 = 1u64
+    while unit < 5u32 && size >= divisor * 1024u64 {
+        divisor *= 1024u64
+        unit += 1u32
+    }
+    let whole = size / divisor
+    let rem = size % divisor
+    let tenths = (rem * 10u64 + divisor / 2u64) / divisor
+    let w = whole
+    let t = tenths
+    let u = unit
+    if t >= 10u64 {
+        w = w + 1u64
+        t = t - 10u64
+    }
+    if w >= 1024u64 && u < 5u32 {
+        w = w / 1024u64
+        u = u + 1u32
+    }
+    let label = size_unit_label(u)
+    if t == 0u64 {
+        "${w} ${label}"
+    } else {
+        "${w}.${t} ${label}"
+    }
+}
+
+/// Size column text: blank for folders, ellipsis while metadata is pending.
+pub fn format_entry_size(e: Entry) -> str {
+    if e.kind is std.sys.FileKind.Dir {
+        return ""
+    }
+    if !e.meta {
+        return "…"
+    }
+    format_bytes(e.size)
+}
+
+/// Formats a positive nanosecond timestamp as a UTC date and time.
+pub fn format_modified_ns(ns: i64) -> str {
+    let dt = std.time.utc(std.time.Timestamp { ns })
+    std.time.format_civil(dt, "%Y-%m-%d %H:%M")
+}
+
+/// Modified column text: ellipsis while pending, dash when the filesystem has no time.
+pub fn format_entry_modified(e: Entry) -> str {
+    if !e.meta {
+        return "…"
+    }
+    if e.modified_ns <= 0i64 {
+        return "—"
+    }
+    format_modified_ns(e.modified_ns)
+}
+
+// ---------------------------------------------------------------------------
+// V2 file operations state & actions
+
+@derive(Copy, Eq)
+pub enum ClipboardMode { Copy, Move }
+
+pub struct ClipboardState {
+    pub mode: ClipboardMode = .Copy,
+    pub paths: Vec<str> = [],
+}
+
+@derive(Copy, Eq)
+pub enum PromptKind { None, NewFolder, Rename }
+
+pub struct PromptState {
+    pub kind: PromptKind = .None,
+    pub target_path: str = "",
+    pub value: str = "",
+    pub error: str = "",
+}
+
+@derive(Copy, Eq)
+pub enum ConfirmKind { None, Overwrite, Recycle }
+
+pub struct ConfirmState {
+    pub kind: ConfirmKind = .None,
+    pub mode: ClipboardMode = .Copy,
+    pub sources: Vec<str> = [],
+    pub destinations: Vec<str> = [],
+    pub targets: Vec<str> = [],
+    pub message: str = "",
+}
+
+pub struct ExplorerV2State {
+    pub folder: FolderState = FolderState {},
+    pub clipboard: ClipboardState = ClipboardState {},
+    pub prompt: PromptState = PromptState {},
+    pub confirm: ConfirmState = ConfirmState {},
+    pub status: str = "",
+}
+
+pub fn selected_entry_path(s: FolderState) -> str {
+    if s.path.len() == 0u64 {
+        return ""
+    }
+    if s.selected is .Some(ix) {
+        if ix < s.entries.len() {
+            return join_path(s.path, s.entries[ix].name)
+        }
+    }
+    ""
+}
+
+pub fn clipboard_copy(mut v2: ExplorerV2State, paths: Vec<str>) {
+    let out: Vec<str> = []
+    for i in 0..paths.len() {
+        let n = normalize_path(paths[i])
+        if n.len() > 0u64 {
+            out.push(n)
+        }
+    }
+    v2.clipboard = ClipboardState { mode: .Copy, paths: out }
+    v2.status = "Copied ${v2.clipboard.paths.len()} item(s)"
+}
+
+pub fn clipboard_cut(mut v2: ExplorerV2State, paths: Vec<str>) {
+    let out: Vec<str> = []
+    for i in 0..paths.len() {
+        let n = normalize_path(paths[i])
+        if n.len() > 0u64 {
+            out.push(n)
+        }
+    }
+    v2.clipboard = ClipboardState { mode: .Move, paths: out }
+    v2.status = "Cut ${v2.clipboard.paths.len()} item(s)"
+}
+
+pub fn is_folder_into_itself(src: str, dst_dir: str) -> bool {
+    let ns = normalize_path(src)
+    let nd = normalize_path(dst_dir)
+    if ns.len() == 0u64 || nd.len() == 0u64 {
+        return false
+    }
+    same_path(ns, nd) || is_under_path(nd, ns)
+}
+
+pub fn entry_base_name(path: str) -> str {
+    let n = normalize_path(path)
+    if n.len() == 0u64 {
+        return ""
+    }
+    let f = path_flavor(n)
+    if std.path.is_root_in(f, n) {
+        return n
+    }
+    let parent = parent_path(n)
+    if parent.len() == 0u64 {
+        return n
+    }
+    let sep = if f is .Windows { "\\" } else { "/" }
+    let prefix = if std.path.is_root_in(f, parent) {
+        parent
+    } else {
+        "${parent}${sep}"
+    }
+    if std.text.starts_with(n, prefix) {
+        let n_bytes = std.bytes.of_str(n)
+        let p_len = prefix.len()
+        let out_bytes: Vec<u8> = []
+        for i in p_len..n_bytes.len() {
+            out_bytes.push(n_bytes[i])
+        }
+        try {
+            std.text.from_utf8(out_bytes)?
+        } catch {
+            e => {
+                let _ = e
+                n
+            }
+        }
+    } else {
+        n
+    }
+}
+
+pub fn open_new_folder_prompt(mut v2: ExplorerV2State, initial: str) {
+    v2.prompt = PromptState {
+        kind: .NewFolder,
+        target_path: v2.folder.path.clone(),
+        value: initial.clone(),
+        error: "",
+    }
+}
+
+pub fn open_rename_prompt(mut v2: ExplorerV2State, target_path: str) {
+    let norm = normalize_path(target_path)
+    v2.prompt = PromptState {
+        kind: .Rename,
+        target_path: norm,
+        value: entry_base_name(norm),
+        error: "",
+    }
+}
+
+pub fn cancel_prompt(mut v2: ExplorerV2State) {
+    v2.prompt = PromptState {}
+}
+
+pub fn submit_new_folder(mut v2: ExplorerV2State) -> bool needs { std.sys.Fs } {
+    let name = std.text.trim(v2.prompt.value)
+    if name.len() == 0u64 {
+        v2.prompt.error = "Folder name cannot be empty"
+        return false
+    }
+    let dst = join_path(v2.folder.path, name)
+    if path_exists(dst) {
+        v2.prompt.error = "A file or folder with that name already exists"
+        return false
+    }
+    try {
+        create_dir(dst)?
+        v2.prompt = PromptState {}
+        v2.status = "Created folder ${name}"
+        refresh(mut v2.folder)
+        true
+    } catch {
+        e => {
+            v2.prompt.error = error_text(e)
+            false
+        }
+    }
+}
+
+pub fn submit_rename(mut v2: ExplorerV2State) -> bool needs { std.sys.Fs } {
+    let name = std.text.trim(v2.prompt.value)
+    if name.len() == 0u64 {
+        v2.prompt.error = "Name cannot be empty"
+        return false
+    }
+    let parent = parent_path(v2.prompt.target_path)
+    if parent.len() == 0u64 {
+        v2.prompt.error = "Cannot rename root"
+        return false
+    }
+    let dst = join_path(parent, name)
+    if same_path(v2.prompt.target_path, dst) {
+        v2.prompt = PromptState {}
+        return true
+    }
+    if path_exists(dst) {
+        v2.prompt.error = "A file or folder with that name already exists"
+        return false
+    }
+    try {
+        rename_path(v2.prompt.target_path, dst)?
+        v2.prompt = PromptState {}
+        v2.status = "Renamed to ${name}"
+        refresh(mut v2.folder)
+        true
+    } catch {
+        e => {
+            v2.prompt.error = error_text(e)
+            false
+        }
+    }
+}
+
+pub fn cancel_confirm(mut v2: ExplorerV2State) {
+    v2.confirm = ConfirmState {}
+    v2.status = "Cancelled"
+}
+
+pub fn begin_paste(mut v2: ExplorerV2State) -> bool needs { std.sys.Fs } {
+    let dst_dir = v2.folder.path.clone()
+    if dst_dir.len() == 0u64 || v2.clipboard.paths.len() == 0u64 {
+        v2.status = "Clipboard is empty"
+        return false
+    }
+    let srcs: Vec<str> = []
+    let dsts: Vec<str> = []
+    let conflicts: Vec<str> = []
+    for i in 0..v2.clipboard.paths.len() {
+        let src = v2.clipboard.paths[i].clone()
+        if !path_exists(src) {
+            continue
+        }
+        let is_dir = false
+        try {
+            let st = stat_meta(src)?
+            is_dir = st.kind is std.sys.FileKind.Dir
+        } catch {
+            e => {
+                let _ = e
+                is_dir = false
+            }
+        }
+        if is_dir && is_folder_into_itself(src, dst_dir) {
+            v2.status = "Cannot copy or move a folder into itself"
+            return false
+        }
+        let dst = join_path(dst_dir, entry_base_name(src))
+        if same_path(src, dst) {
+            continue
+        }
+        srcs.push(src)
+        let dst_check = dst.clone()
+        dsts.push(dst)
+        if path_exists(dst_check) {
+            conflicts.push(dst_check)
+        }
+    }
+    if srcs.len() == 0u64 {
+        v2.status = "Nothing to paste"
+        return false
+    }
+    if conflicts.len() > 0u64 {
+        v2.confirm = ConfirmState {
+            kind: .Overwrite,
+            mode: v2.clipboard.mode,
+            sources: srcs,
+            destinations: dsts,
+            targets: conflicts,
+            message: "Overwrite ${conflicts.len()} existing item(s)?",
+        }
+        return false
+    }
+    let mode = v2.clipboard.mode
+    apply_paste(mut v2, mode, srcs, dsts)
+}
+
+pub fn confirm_overwrite(mut v2: ExplorerV2State) -> bool needs { std.sys.Fs } {
+    if !(v2.confirm.kind is .Overwrite) {
+        return false
+    }
+    let mode = v2.confirm.mode
+    let srcs = v2.confirm.sources.clone()
+    let dsts = v2.confirm.destinations.clone()
+    v2.confirm = ConfirmState {}
+    apply_paste(mut v2, mode, srcs, dsts)
+}
+
+fn apply_paste(mut v2: ExplorerV2State, mode: ClipboardMode, srcs: Vec<str>, dsts: Vec<str>) -> bool needs { std.sys.Fs } {
+    for i in 0..srcs.len() {
+        let src = srcs[i].clone()
+        let dst = dsts[i].clone()
+        try {
+            match mode {
+                ClipboardMode.Copy => copy_tree(src, dst)?
+                ClipboardMode.Move => move_path(src, dst)?
+            }
+        } catch {
+            e => {
+                v2.status = "Paste failed: ${e}"
+                refresh(mut v2.folder)
+                return false
+            }
+        }
+    }
+    if mode is .Move {
+        v2.clipboard = ClipboardState {}
+    }
+    v2.status = "Pasted ${srcs.len()} item(s)"
+    refresh(mut v2.folder)
+    true
+}
+
+pub fn request_recycle(mut v2: ExplorerV2State, targets: Vec<str>) -> bool {
+    let valid: Vec<str> = []
+    for i in 0..targets.len() {
+        let n = normalize_path(targets[i])
+        if n.len() > 0u64 {
+            valid.push(n)
+        }
+    }
+    if valid.len() == 0u64 {
+        v2.status = "No items selected"
+        return false
+    }
+    v2.confirm = ConfirmState {
+        kind: .Recycle,
+        targets: valid,
+        message: "Move ${valid.len()} item(s) to the Recycle Bin?",
+    }
+    true
+}
+
+pub fn confirm_recycle(mut v2: ExplorerV2State) -> bool needs { WinShellSys, std.sys.Fs } {
+    if !(v2.confirm.kind is .Recycle) {
+        return false
+    }
+    let targets = v2.confirm.targets.clone()
+    v2.confirm = ConfirmState {}
+    let recycled = 0u64
+    for i in 0..targets.len() {
+        if recycle_path(targets[i]) {
+            recycled += 1u64
+        } else {
+            v2.status = "Recycle Bin refused ${targets[i]}"
+            refresh(mut v2.folder)
+            return false
+        }
+    }
+    v2.status = "Moved ${recycled} item(s) to Recycle Bin"
+    refresh(mut v2.folder)
+    true
 }
