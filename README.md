@@ -1,5 +1,7 @@
 # [![Blood Explorer](docs/banner.png)](https://github.com/DhruvProgrammer/blood-explorer)
 
+[![BloodPkg](https://bloodpkg.org/badge/dhruvprogrammer/blood-explorer.svg)](https://bloodpkg.org/pkg/dhruvprogrammer/blood-explorer/)
+
 <p align="center">
   <b>A small Windows file explorer written in Blood.</b><br>
   Inspired by <a href="https://github.com/mtucciarone/EdenExplorer">EdenExplorer</a> and laid out like Windows File Explorer. A native desktop window through Blood's <code>pkg/ui</code>.
