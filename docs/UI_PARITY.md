@@ -78,3 +78,7 @@ The main skeleton now resembles Windows 11 File Explorer: tab strip, back/forwar
 6. Add view modes and column state.
 7. Add file-operation progress/conflict/undo state.
 8. Add Win32/COM FFI for real Shell icons, thumbnails, file dialogs, Shell menus, Search, and virtual locations.
+
+## Reference project
+
+Feature coverage was cross-checked against [EdenExplorer](https://github.com/mtucciarone/EdenExplorer) (`mtucciarone/EdenExplorer`, MIT License). Its `FEATURES.md` and `src/gui/{icon_system,dragdrop,theme,services}.rs` organization reinforce the need for an icon cache, drag/drop state, theme tokens, and isolated platform services. No EdenExplorer Rust code, translations, or assets are copied into Blood Explorer; the reference is used only for feature and architecture ideas.
