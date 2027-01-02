@@ -744,8 +744,11 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
                     style: filter_st
                 }, |move next| Msg.FilterEdit(next))
 
-                v.row("hidden_wrap", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug, align: .Center }, |mut v| {
-                    ui.kit.switch_compact(mut v, "show_hidden", "Hidden", s.folder.show_hidden, Msg.ToggleHidden, if light { .Light } else { .Dark })
+                v.row("hidden_wrap", ui.Box { w: .Hug, h: .Fixed { pt: 40.0 }, align: .Center, gap: 7.0 }, |mut v| {
+                    v.text("hidden_label", "Hidden", side_text_st)
+                    v.row("hidden_switch", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 40.0 }, align: .Center }, |mut v| {
+                        ui.kit.switch_compact(mut v, "show_hidden", "", s.folder.show_hidden, Msg.ToggleHidden, if light { .Light } else { .Dark })
+                    })
                 })
             })
 
