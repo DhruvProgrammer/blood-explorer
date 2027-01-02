@@ -25,7 +25,7 @@ Rules for this rebuild:
 
 ### M0 — Baseline, tokens, and safety
 
-- [ ] M0.1 Verify native file-type icons in the details list, then commit the icon slice separately.
+- [x] M0.1 Verify file-icon support: the locked Blood Windows backend maps `IconKind.File` to a generic glyph, so ship typed Fluent glyph categories now; real shell icons/thumbnails remain M6.3.
 - [ ] M0.2 Capture baseline screenshots of the current app at default and wide widths; record clipping, spacing, and overflow defects.
 - [ ] M0.3 Declare a minimum window size through `ui.app.WindowKind.Standard { min }` instead of the fixed-size shorthand.
 - [ ] M0.4 Move remaining one-off colors, radii, fonts, and row metrics into `theme.blood`; keep dark and light palettes complete.

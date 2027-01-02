@@ -57,6 +57,19 @@ test "kind_label names each file kind" {
     assert kind_label(std.sys.FileKind.Other) == "Other"
 }
 
+test "entry_icon_kind classifies folders and common file types" {
+    assert entry_icon_kind("Desktop", std.sys.FileKind.Dir) == .Folder
+    assert entry_icon_kind("photo.PNG", std.sys.FileKind.File) == .Image
+    assert entry_icon_kind("clip.mp4", std.sys.FileKind.File) == .Video
+    assert entry_icon_kind("song.flac", std.sys.FileKind.File) == .Audio
+    assert entry_icon_kind("archive.7z", std.sys.FileKind.File) == .Archive
+    assert entry_icon_kind("main.blood", std.sys.FileKind.File) == .Code
+    assert entry_icon_kind("sheet.xlsx", std.sys.FileKind.File) == .Sheet
+    assert entry_icon_kind("notes.md", std.sys.FileKind.File) == .Document
+    assert entry_icon_kind("setup.exe", std.sys.FileKind.File) == .App
+    assert entry_icon_kind("unknown", std.sys.FileKind.File) == .File
+}
+
 test "open lists files and folders in a folder" {
     provide { std.sys.MemFs } {
         std.sys.Fs.create_dir("/demo")?

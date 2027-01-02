@@ -351,6 +351,36 @@ priv fn command_button(
     })
 }
 
+priv fn entry_icon_symbol(icon: EntryIcon) -> str {
+    match icon {
+        .Folder => "folder.fill"
+        .Image => "photo"
+        .Video => "video.fill"
+        .Audio => "speaker.wave.2"
+        .Archive => "tray"
+        .Code => "terminal"
+        .Sheet => "chart.bar"
+        .Document => "doc.text"
+        .App => "app.dashed"
+        .File => "doc"
+    }
+}
+
+priv fn entry_icon_tint(icon: EntryIcon, light: bool, accent: ui.Color, muted: ui.Color) -> ui.Color {
+    match icon {
+        .Folder => accent
+        .Image => if light { ui.Color.from_rgb(0x8a4fc4u32, 1.0) } else { ui.Color.from_rgb(0xc084fcu32, 1.0) }
+        .Video => if light { ui.Color.from_rgb(0xc42b1cu32, 1.0) } else { ui.Color.from_rgb(0xff7a70u32, 1.0) }
+        .Audio => if light { ui.Color.from_rgb(0x107c10u32, 1.0) } else { ui.Color.from_rgb(0x6ccb5fu32, 1.0) }
+        .Archive => if light { ui.Color.from_rgb(0xb57600u32, 1.0) } else { ui.Color.from_rgb(0xf2c811u32, 1.0) }
+        .Code => if light { ui.Color.from_rgb(0x0b6e99u32, 1.0) } else { ui.Color.from_rgb(0x67d4f7u32, 1.0) }
+        .Sheet => if light { ui.Color.from_rgb(0x0f7b0fu32, 1.0) } else { ui.Color.from_rgb(0x6ccb5fu32, 1.0) }
+        .Document => if light { ui.Color.from_rgb(0x5c5c5cu32, 1.0) } else { ui.Color.from_rgb(0xc5c5c5u32, 1.0) }
+        .App => accent
+        .File => muted
+    }
+}
+
 fn sort_header(
     mut v: ui.View<Msg>,
     key: str,
@@ -836,11 +866,12 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
                                             let e_name = s.folder.entries[e_ix].name
                                             let selected = is_selected(s.folder, row)
                                             let row_st = if selected { row_selected } else { row_normal }
-                                            let sym = if e_kind is .Dir { "folder.fill" } else { "doc" }
-                                            let sym_color = if e_kind is .Dir { ink_accent } else { ink_muted }
+                                            let icon_kind = entry_icon_kind(e_name, e_kind)
+                                            let icon_symbol = entry_icon_symbol(icon_kind)
+                                            let icon_color = entry_icon_tint(icon_kind, light, ink_accent, ink_muted)
                                             v.row_ix(row, ui.Box { h: .Fixed { pt: ROW_H }, w: .Fill, align: .Center, gap: 8.0, style: row_st }, |mut v| {
                                                 v.on_click(Msg.Select(row))
-                                                v.system_symbol("icon", sym, 16.0, 13.0, ui.FACE_REGULAR, ui.IconTint.Color { color: sym_color })
+                                                v.system_symbol("icon", icon_symbol, 16.0, 13.0, ui.FACE_REGULAR, ui.IconTint.Color { color: icon_color })
                                                 v.text_box("name", e_name, .Fill, .Fixed { pt: 20.0 }, name_st)
                                                 v.text_box("modified", format_entry_modified(s.folder.entries[e_ix]), .Fixed { pt: 140.0 }, .Fixed { pt: 20.0 }, cell_st)
                                                 v.text_box("kind", kind_label(e_kind), .Fixed { pt: 100.0 }, .Fixed { pt: 20.0 }, cell_st)

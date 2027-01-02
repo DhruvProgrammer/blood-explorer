@@ -178,3 +178,68 @@ pub fn kind_label(kind: std.sys.FileKind) -> str {
         std.sys.FileKind.Other => "Other"
     }
 }
+
+/// Coarse icon category used until Windows shell image extraction is available.
+@derive(Copy, Eq)
+pub enum EntryIcon {
+    Folder
+    Image
+    Video
+    Audio
+    Archive
+    Code
+    Sheet
+    Document
+    App
+    File
+}
+
+/// Classifies an entry by filesystem kind and common Windows file extensions.
+pub fn entry_icon_kind(name: str, kind: std.sys.FileKind) -> EntryIcon {
+    if kind is std.sys.FileKind.Dir {
+        return .Folder
+    }
+
+    let n = std.text.lower(name)
+    if std.text.ends_with(n, ".png") || std.text.ends_with(n, ".jpg") || std.text.ends_with(n, ".jpeg")
+        || std.text.ends_with(n, ".gif") || std.text.ends_with(n, ".bmp") || std.text.ends_with(n, ".webp")
+        || std.text.ends_with(n, ".ico") || std.text.ends_with(n, ".tif") || std.text.ends_with(n, ".tiff") {
+        return .Image
+    }
+    if std.text.ends_with(n, ".mp4") || std.text.ends_with(n, ".mkv") || std.text.ends_with(n, ".mov")
+        || std.text.ends_with(n, ".avi") || std.text.ends_with(n, ".webm") || std.text.ends_with(n, ".m4v") {
+        return .Video
+    }
+    if std.text.ends_with(n, ".mp3") || std.text.ends_with(n, ".wav") || std.text.ends_with(n, ".flac")
+        || std.text.ends_with(n, ".m4a") || std.text.ends_with(n, ".aac") || std.text.ends_with(n, ".ogg") {
+        return .Audio
+    }
+    if std.text.ends_with(n, ".zip") || std.text.ends_with(n, ".rar") || std.text.ends_with(n, ".7z")
+        || std.text.ends_with(n, ".tar") || std.text.ends_with(n, ".gz") || std.text.ends_with(n, ".bz2")
+        || std.text.ends_with(n, ".xz") {
+        return .Archive
+    }
+    if std.text.ends_with(n, ".blood") || std.text.ends_with(n, ".rs") || std.text.ends_with(n, ".c")
+        || std.text.ends_with(n, ".h") || std.text.ends_with(n, ".cpp") || std.text.ends_with(n, ".hpp")
+        || std.text.ends_with(n, ".js") || std.text.ends_with(n, ".jsx") || std.text.ends_with(n, ".ts")
+        || std.text.ends_with(n, ".tsx") || std.text.ends_with(n, ".py") || std.text.ends_with(n, ".go")
+        || std.text.ends_with(n, ".java") || std.text.ends_with(n, ".json") || std.text.ends_with(n, ".toml")
+        || std.text.ends_with(n, ".yaml") || std.text.ends_with(n, ".yml") || std.text.ends_with(n, ".xml")
+        || std.text.ends_with(n, ".html") || std.text.ends_with(n, ".css") || std.text.ends_with(n, ".ps1")
+        || std.text.ends_with(n, ".sh") {
+        return .Code
+    }
+    if std.text.ends_with(n, ".xls") || std.text.ends_with(n, ".xlsx") || std.text.ends_with(n, ".csv") {
+        return .Sheet
+    }
+    if std.text.ends_with(n, ".doc") || std.text.ends_with(n, ".docx") || std.text.ends_with(n, ".txt")
+        || std.text.ends_with(n, ".md") || std.text.ends_with(n, ".pdf") || std.text.ends_with(n, ".rtf")
+        || std.text.ends_with(n, ".ppt") || std.text.ends_with(n, ".pptx") {
+        return .Document
+    }
+    if std.text.ends_with(n, ".exe") || std.text.ends_with(n, ".msi") || std.text.ends_with(n, ".bat")
+        || std.text.ends_with(n, ".cmd") {
+        return .App
+    }
+    .File
+}
