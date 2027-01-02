@@ -486,7 +486,8 @@ fn selected_paths_vec(s: AppState) -> Vec<str> {
 
 fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
     let light = is_light(s.theme)
-    let t = palette(light)
+    let pal = explorer_palette(light)
+    let t = pal.base
     let ink_text = t.text
     let ink_muted = t.muted
     let ink_subtle = t.subtle
@@ -514,10 +515,10 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true }, Msg.ToggleFavorite)
     v.key(.Char { ch: 100u32 }, ui.Mods { cmd: true, shift: true }, Msg.ToggleTheme)
 
-    let root_st = v.style(ui.Style { bg: .Some(bg) })
-    let tabstrip_st = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 0.0 } })
+    let root_st = v.style(ui.Style { bg: .Some(pal.title_bg) })
+    let tabstrip_st = v.style(ui.Style { bg: .Some(pal.title_bg), pad: ui.Insets { left: 8.0, top: 4.0, right: CAPTION_RESERVED_W, bottom: 0.0 } })
     let card_st = v.style(ui.Style {
-        bg: .Some(surf)
+        bg: .Some(pal.content_bg)
         border_w: 1.0
         border: .Some(border)
         radius: 8.0
@@ -525,21 +526,21 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
     })
     let clip_st = v.style(ui.Style { clip_children: true })
     let sidebar_st = v.style(ui.Style {
-        bg: .Some(bg)
+        bg: .Some(pal.pane_bg)
         pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 }
     })
     let content_st = v.style(ui.Style {
-        bg: .Some(bg)
+        bg: .Some(pal.content_bg)
         pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 8.0 }
     })
-    let header_row_st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
-    let status_st = v.style(ui.Style { bg: .Some(surf), pad: ui.Insets.xy(14.0, 6.0) })
+    let header_row_st = v.style(ui.Style { bg: .Some(pal.header_bg), pad: ui.Insets.xy(10.0, 0.0) })
+    let status_st = v.style(ui.Style { bg: .Some(pal.status_bg), pad: ui.Insets.xy(14.0, 6.0) })
     let command_st = v.style(ui.Style {
-        bg: .Some(surf)
+        bg: .Some(pal.command_bg)
         pad: ui.Insets.xy(10.0, 4.0)
     })
     let nav_st = v.style(ui.Style {
-        bg: .Some(bg)
+        bg: .Some(pal.nav_bg)
         pad: ui.Insets { left: 10.0, top: 6.0, right: 12.0, bottom: 6.0 }
     })
 
@@ -645,7 +646,7 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root_st }, |mut v| {
         v.col("root", ui.Box { w: .Fill, h: .Fill }, |mut v| {
             // --- Tabs strip -----------------------------------------------
-            v.row("tab_strip", ui.Box { h: .Fixed { pt: 36.0 }, w: .Fill, align: .Center, gap: 4.0, style: tabstrip_st }, |mut v| {
+            v.row("tab_strip", ui.Box { h: .Fixed { pt: TITLE_TAB_STRIP_H }, w: .Fill, align: .Center, gap: 4.0, style: tabstrip_st }, |mut v| {
                 for i in 0..s.tabs.len() {
                     let active = i == s.active_tab
                     let tab_path = if active { s.folder.path } else { s.tabs[i].folder.path }
@@ -653,7 +654,7 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
                     let ts = if active { tab_active } else { tab_idle }
                     let txt_st = if active { tab_text } else { tab_text_idle }
                     let icon_ink = if active { ink_accent } else { ink_muted }
-                    v.row_ix(i, ui.Box { h: .Fixed { pt: 30.0 }, w: .Fixed { pt: 176.0 }, align: .Center, gap: 6.0, style: ts }, |mut v| {
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: 32.0 }, w: .Fixed { pt: 184.0 }, align: .Center, gap: 6.0, style: ts }, |mut v| {
                         v.on_click(Msg.TabSelect(i))
                         v.system_symbol("tab_icon", "folder", 14.0, 12.0, ui.FACE_REGULAR, ui.IconTint.Color { color: icon_ink })
                         v.text_box("tab_title", title, .Fill, .Fixed { pt: 18.0 }, txt_st)
@@ -668,6 +669,56 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
                 ui.kit.icon_button(mut v, "new_tab", "New tab", "plus", .Sm, .Ghost, if light { .Light } else { .Dark }, Msg.TabNew)
             })
 
+            // --- Navigation / full-width address row ------------------------
+            v.row("nav_bar", ui.Box { h: .Fixed { pt: NAV_ROW_H }, w: .Fill, align: .Center, gap: 6.0, style: nav_st }, |mut v| {
+                nav_button(mut v, "back", "Back", "arrow.left", can_go_back(s.folder), light, Msg.NavBack)
+                nav_button(mut v, "forward", "Forward", "arrow.right", can_go_forward(s.folder), light, Msg.NavForward)
+                nav_button(mut v, "up", "Up one folder", "arrow.up", parent_path(s.folder.path).len() > 0u64, light, Msg.NavUp)
+                nav_button(mut v, "refresh", "Refresh", "arrow.clockwise", true, light, Msg.Refresh)
+
+                let pid = v.scope_id().child("path_field")
+                let path_st = v.style(ui.Style {
+                    bg: .Some(pal.field_bg)
+                    hover_bg: .Some(pal.field_hover_bg)
+                    border_w: 1.0
+                    border: .Some(border)
+                    radius: 6.0
+                    pad: ui.Insets.xy(10.0, 4.0)
+                    color: .Some(ink_text)
+                    font: ui.Font.sized(LIST_TEXT_PT, ui.FACE_MONO)
+                    focus_for: pid
+                })
+                v.field("path_field", "Path", s.path_text, ui.FieldSpec {
+                    w: .Fill
+                    h: .Fixed { pt: ADDRESS_FIELD_H }
+                    style: path_st
+                }, |move next| Msg.PathEdit(next))
+                v.on_key(.Enter, ui.Mods {}, Msg.PathSubmit)
+                v.on_key(.Escape, ui.Mods {}, Msg.PathReset)
+
+                let fid = v.scope_id().child("filter_field")
+                let filter_st = v.style(ui.Style {
+                    bg: .Some(pal.field_bg)
+                    hover_bg: .Some(pal.field_hover_bg)
+                    border_w: 1.0
+                    border: .Some(border)
+                    radius: 6.0
+                    pad: ui.Insets.xy(10.0, 4.0)
+                    color: .Some(ink_text)
+                    font: ui.Font.sized(LIST_TEXT_PT, ui.FACE_REGULAR)
+                    focus_for: fid
+                })
+                v.field("filter_field", "Search", s.folder.filter, ui.FieldSpec {
+                    w: .Fixed { pt: 156.0 }
+                    h: .Fixed { pt: ADDRESS_FIELD_H }
+                    style: filter_st
+                }, |move next| Msg.FilterEdit(next))
+
+                v.row("hidden_wrap", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug, align: .Center }, |mut v| {
+                    ui.kit.switch_compact(mut v, "show_hidden", "Hidden", s.folder.show_hidden, Msg.ToggleHidden, if light { .Light } else { .Dark })
+                })
+            })
+
             // --- Command bar ----------------------------------------------
             let has_folder = s.folder.path.len() > 0u64 && s.folder.error.len() == 0u64
             let has_sel = selected_entry_path(s.folder).len() > 0u64
@@ -675,8 +726,8 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
             let pinned = s.folder.path.len() > 0u64 && is_favorite(s.favorites, s.folder.path)
             let fav_label = if pinned { "Unpin" } else { "Pin" }
             let fav_symbol = if pinned { "star.fill" } else { "star" }
-            v.row("command_bar", ui.Box { h: .Fixed { pt: 42.0 }, w: .Fill, align: .Center, gap: 2.0, style: command_st }, |mut v| {
-                command_button(mut v, "new_folder", "New Folder", "folder", has_folder, light, Msg.NewFolderPrompt)
+            v.row("command_bar", ui.Box { h: .Fixed { pt: COMMAND_ROW_H }, w: .Fill, align: .Center, gap: 2.0, style: command_st }, |mut v| {
+                command_button(mut v, "new_folder", "New", "folder", has_folder, light, Msg.NewFolderPrompt)
                 command_button(mut v, "rename", "Rename", "pencil", has_sel, light, Msg.RenamePrompt)
                 command_button(mut v, "copy", "Copy", "doc.on.doc", has_sel, light, Msg.CopySelected)
                 command_button(mut v, "cut", "Cut", "doc", has_sel, light, Msg.CutSelected)
@@ -687,54 +738,6 @@ fn draw(_w: Win, s: AppState, mut v: ui.View<Msg>) {
                 command_button(mut v, "theme", if light { "Dark mode" } else { "Light mode" }, "gear", true, light, Msg.ToggleTheme)
             })
             ui.kit.divider_h(mut v, "command_divider", if light { .Light } else { .Dark })
-
-            // --- Navigation / address row ---------------------------------
-            v.row("nav_bar", ui.Box { h: .Fixed { pt: 48.0 }, w: .Fill, align: .Center, gap: 6.0, style: nav_st }, |mut v| {
-                nav_button(mut v, "back", "Back", "arrow.left", can_go_back(s.folder), light, Msg.NavBack)
-                nav_button(mut v, "forward", "Forward", "arrow.right", can_go_forward(s.folder), light, Msg.NavForward)
-                nav_button(mut v, "up", "Up one folder", "arrow.up", parent_path(s.folder.path).len() > 0u64, light, Msg.NavUp)
-                nav_button(mut v, "refresh", "Refresh", "arrow.clockwise", true, light, Msg.Refresh)
-
-                let pid = v.scope_id().child("path_field")
-                let path_st = v.style(ui.Style {
-                    bg: .Some(surf)
-                    border_w: 1.0
-                    border: .Some(border)
-                    radius: 6.0
-                    pad: ui.Insets.xy(8.0, 4.0)
-                    color: .Some(ink_text)
-                    font: ui.Font.sized(12.5, ui.FACE_MONO)
-                    focus_for: pid
-                })
-                v.field("path_field", "Path", s.path_text, ui.FieldSpec {
-                    w: .Fill
-                    h: .Fixed { pt: 32.0 }
-                    style: path_st
-                }, |move next| Msg.PathEdit(next))
-                v.on_key(.Enter, ui.Mods {}, Msg.PathSubmit)
-                v.on_key(.Escape, ui.Mods {}, Msg.PathReset)
-
-                let fid = v.scope_id().child("filter_field")
-                let filter_st = v.style(ui.Style {
-                    bg: .Some(surf)
-                    border_w: 1.0
-                    border: .Some(border)
-                    radius: 6.0
-                    pad: ui.Insets.xy(8.0, 4.0)
-                    color: .Some(ink_text)
-                    font: ui.Font.sized(12.5, ui.FACE_REGULAR)
-                    focus_for: fid
-                })
-                v.field("filter_field", "Filter by name", s.folder.filter, ui.FieldSpec {
-                    w: .Fixed { pt: 184.0 }
-                    h: .Fixed { pt: 32.0 }
-                    style: filter_st
-                }, |move next| Msg.FilterEdit(next))
-
-                v.row("hidden_wrap", ui.Box { w: .Fixed { pt: 156.0 }, h: .Hug, align: .Center }, |mut v| {
-                    ui.kit.switch_compact(mut v, "show_hidden", "Hidden files", s.folder.show_hidden, Msg.ToggleHidden, if light { .Light } else { .Dark })
-                })
-            })
 
             // --- Body: sidebar + content ----------------------------------
             v.row("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
