@@ -283,7 +283,12 @@ fn apply_wheel(mut s: AppState, dy: f32, view_h: f32) {
 // Shell, draw, update
 
 fn shell(s: AppState, mut sh: ui.app.Shell<Win, Msg>) {
-    sh.window(.Main, "Blood Explorer", 1120.0, 720.0)
+    sh.window_with(.Main, "Blood Explorer", ui.app.WindowSpec {
+        kind: ui.app.WindowKind.Standard {
+            initial_size: ui.Size { w: 1120.0, h: 720.0 }
+            min: .Some(ui.Size { w: 960.0, h: 600.0 })
+        }
+    })
     if s.folder.loading_meta {
         sh.every("meta-tick", std.time.millis(8), Msg.MetaTick)
     }

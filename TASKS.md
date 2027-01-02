@@ -27,7 +27,7 @@ Rules for this rebuild:
 
 - [x] M0.1 Verify file-icon support: the locked Blood Windows backend maps `IconKind.File` to a generic glyph, so ship typed Fluent glyph categories now; real shell icons/thumbnails remain M6.3.
 - [x] M0.2 Capture baseline screenshots of the current app at default and wide widths; record clipping, spacing, and overflow defects in `docs/UI_PARITY.md`.
-- [ ] M0.3 Declare a minimum window size through `ui.app.WindowKind.Standard { min }` instead of the fixed-size shorthand.
+- [x] M0.3 Declare a minimum window size through `ui.app.WindowKind.Standard { min }` instead of the fixed-size shorthand.
 - [ ] M0.4 Move remaining one-off colors, radii, fonts, and row metrics into `theme.blood`; keep dark and light palettes complete.
 - [ ] M0.5 Add a small UI audit note/checklist in `docs/` describing reference windows, screenshot paths, and known Blood limitations.
 
