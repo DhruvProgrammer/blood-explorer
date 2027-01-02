@@ -1,0 +1,122 @@
+namespace blood_explorer
+
+// Shared DIP metrics and dark/light palettes for the Windows 11 File Explorer
+// style pass. Values in the brief are initial estimates to replace with measured
+// window dimensions where available.
+
+pub const TITLE_TAB_STRIP_H: f32 = 40.0
+pub const CAPTION_RESERVED_W: f32 = 138.0
+pub const NAV_ROW_H: f32 = 48.0
+pub const ADDRESS_FIELD_H: f32 = 32.0
+pub const COMMAND_ROW_H: f32 = 54.0
+pub const NAV_PANE_DEFAULT_W: f32 = 196.0
+pub const NAV_PANE_MIN_W: f32 = 148.0
+pub const NAV_PANE_MAX_W: f32 = 360.0
+pub const TREE_ROW_H: f32 = 32.0
+pub const COLUMN_HEADER_H: f32 = 28.0
+pub const DETAILS_ROW_H: f32 = 30.0
+pub const COMPACT_ROW_H: f32 = 22.0
+pub const ICON_SMALL_PT: f32 = 16.0
+pub const LIST_TEXT_PT: f32 = 12.5
+pub const COL_NAME_DEFAULT_W: f32 = 280.0
+pub const COL_DATE_DEFAULT_W: f32 = 145.0
+pub const COL_TYPE_DEFAULT_W: f32 = 120.0
+pub const COL_SIZE_DEFAULT_W: f32 = 80.0
+pub const COL_MIN_W: f32 = 56.0
+pub const STATUS_BAR_H: f32 = 24.0
+pub const DETAILS_PANE_W: f32 = 264.0
+
+pub struct ExplorerPalette {
+    pub base: ui.Theme
+    pub title_bg: ui.Color
+    pub tab_active_bg: ui.Color
+    pub tab_idle_bg: ui.Color
+    pub tab_hover_bg: ui.Color
+    pub nav_bg: ui.Color
+    pub field_bg: ui.Color
+    pub field_hover_bg: ui.Color
+    pub command_bg: ui.Color
+    pub pane_bg: ui.Color
+    pub content_bg: ui.Color
+    pub header_bg: ui.Color
+    pub status_bg: ui.Color
+    pub divider: ui.Color
+    pub subtle_divider: ui.Color
+    pub row_hover: ui.Color
+    pub row_selected: ui.Color
+    pub row_selected_inactive: ui.Color
+    pub row_selected_hover: ui.Color
+    pub focus_ring: ui.Color
+}
+
+pub fn explorer_palette(light: bool) -> ExplorerPalette {
+    if light {
+        let base = ui.Theme {
+            bg: ui.Color.from_rgb(0xf3f3f3u32, 1.0)
+            surface: ui.Color.from_rgb(0xf9f9f9u32, 1.0)
+            border: ui.Color.from_rgb(0xdcdcdcu32, 1.0)
+            text: ui.Color.from_rgb(0x191919u32, 1.0)
+            muted: ui.Color.from_rgb(0x5c5c5cu32, 1.0)
+            subtle: ui.Color.from_rgb(0x767676u32, 1.0)
+            accent: ui.Color.from_rgb(0x005fb8u32, 1.0)
+        }
+        ExplorerPalette {
+            base
+            title_bg: ui.Color.from_rgb(0xeaeaeau32, 1.0)
+            tab_active_bg: ui.Color.from_rgb(0xf9f9f9u32, 1.0)
+            tab_idle_bg: ui.Color.from_rgb(0xeaeaeau32, 1.0)
+            tab_hover_bg: ui.Color.from_rgb(0xf2f2f2u32, 1.0)
+            nav_bg: ui.Color.from_rgb(0xf9f9f9u32, 1.0)
+            field_bg: ui.Color.from_rgb(0xffffffu32, 1.0)
+            field_hover_bg: ui.Color.from_rgb(0xfcfcfcu32, 1.0)
+            command_bg: ui.Color.from_rgb(0xf3f3f3u32, 1.0)
+            pane_bg: ui.Color.from_rgb(0xf3f3f3u32, 1.0)
+            content_bg: ui.Color.from_rgb(0xffffffu32, 1.0)
+            header_bg: ui.Color.from_rgb(0xf9f9f9u32, 1.0)
+            status_bg: ui.Color.from_rgb(0xf3f3f3u32, 1.0)
+            divider: ui.Color.from_rgb(0xe2e2e2u32, 1.0)
+            subtle_divider: ui.Color.from_rgb(0xebebebu32, 1.0)
+            row_hover: ui.Color.from_rgb(0xeaeaeau32, 1.0)
+            row_selected: ui.Color.from_rgb(0xd6e8f8u32, 1.0)
+            row_selected_inactive: ui.Color.from_rgb(0xe5e5e5u32, 1.0)
+            row_selected_hover: ui.Color.from_rgb(0xc7dff5u32, 1.0)
+            focus_ring: ui.Color.from_rgb(0x005fb8u32, 1.0)
+        }
+    } else {
+        let base = ui.Theme {
+            bg: ui.Color.from_rgb(0x191919u32, 1.0)
+            surface: ui.Color.from_rgb(0x272727u32, 1.0)
+            border: ui.Color.from_rgb(0x383838u32, 1.0)
+            text: ui.Color.from_rgb(0xffffffu32, 1.0)
+            muted: ui.Color.from_rgb(0xc5c5c5u32, 1.0)
+            subtle: ui.Color.from_rgb(0x9a9a9au32, 1.0)
+            accent: ui.Color.from_rgb(0x4cc2ffu32, 1.0)
+        }
+        ExplorerPalette {
+            base
+            title_bg: ui.Color.from_rgb(0x161c1eu32, 1.0)
+            tab_active_bg: ui.Color.from_rgb(0x272727u32, 1.0)
+            tab_idle_bg: ui.Color.from_rgb(0x161c1eu32, 1.0)
+            tab_hover_bg: ui.Color.from_rgb(0x222628u32, 1.0)
+            nav_bg: ui.Color.from_rgb(0x272727u32, 1.0)
+            field_bg: ui.Color.from_rgb(0x2d2d2du32, 1.0)
+            field_hover_bg: ui.Color.from_rgb(0x333333u32, 1.0)
+            command_bg: ui.Color.from_rgb(0x1f1f1fu32, 1.0)
+            pane_bg: ui.Color.from_rgb(0x1d1d1du32, 1.0)
+            content_bg: ui.Color.from_rgb(0x191919u32, 1.0)
+            header_bg: ui.Color.from_rgb(0x191919u32, 1.0)
+            status_bg: ui.Color.from_rgb(0x1c1c1cu32, 1.0)
+            divider: ui.Color.from_rgb(0x2e2e2eu32, 1.0)
+            subtle_divider: ui.Color.from_rgb(0x3b3b3bu32, 1.0)
+            row_hover: ui.Color.from_rgb(0x282828u32, 1.0)
+            row_selected: ui.Color.from_rgb(0x2b4a63u32, 1.0)
+            row_selected_inactive: ui.Color.from_rgb(0x323232u32, 1.0)
+            row_selected_hover: ui.Color.from_rgb(0x335673u32, 1.0)
+            focus_ring: ui.Color.from_rgb(0x4cc2ffu32, 1.0)
+        }
+    }
+}
+
+pub fn row_height(compact: bool) -> f32 {
+    if compact { COMPACT_ROW_H } else { DETAILS_ROW_H }
+}
